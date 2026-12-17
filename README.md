@@ -92,6 +92,9 @@ Changing achievements on your Steam account this way is **at your own risk**.
 - **"PC not found"** — make sure SilkSync is running on the PC, both are on the same network, and Windows Firewall allows SilkSync
   (Windows Security → Firewall → Allow an app). Turn off a VPN on the PC, or press **−** on the Switch and type the address shown in the PC window.
 - **"Close Silksong first"** — the save is only complete once the game is closed.
+- **The Switch says the save needs a newer game version** — when the PC's game is newer, SilkSync marks the save with the game version
+  of the Switch's own saves. If every slot on the Switch already has the newer version (from a sync with SilkSync 1.0.0),
+  it can't tell: restore an older Switch backup first (**L**), then get the PC save again.
 - **Achievements skipped** — Steam must be running and signed in to the account that owns the game.
 - Something went wrong? Your previous save is in the backups (see above). The PC log is `silksync.log` next to `SilkSync.exe`.
 
