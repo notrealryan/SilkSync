@@ -15,9 +15,12 @@ Play on the Switch, press a button, keep playing on the PC (and back again). No 
 - **Automatic conversion** between the Switch save format and the Steam (PC) format, checked byte-for-byte before anything is written.
 - **Achievements both ways** — achievements earned on the Switch are unlocked on Steam, and Steam's are added to the Switch save.
 - **Backups before every change**, on both sides. Pick any backup and put it back on the Switch or the PC.
-- Shows **all four save slots** side by side, with each save's **completion, exact play time, area** (e.g. *The Slab*), **masks, rosaries and shell shards**, and whether a backup is **the same save** as what you have now
-  (compared by its contents) or how much **older or newer** it is.
+  If a sync fails halfway, the original save is put back as it was.
+- **All four save slots** side by side, with each save's **completion, exact play time, area** (e.g. *The Slab*), **masks, rosaries, shell shards** and **game version**.
+- The backup lists show whether a backup is **the same save** as what you have now (compared by its contents) or how much **older or newer** it is.
 - Warns you when you're about to overwrite a save with **more play time**.
+- **Handles different game versions**: a save from a newer PC game is marked for the Switch's version, so that the Switch loads it.
+- PC app for **Windows** and **Linux** (beta).
 
 ## Screenshots
 
@@ -25,6 +28,9 @@ Play on the Switch, press a button, keep playing on the PC (and back again). No 
 |---|---|
 | ![SilkSync on the Switch: both saves side by side](docs/switch-home.jpg) | ![SilkSync on the PC: status and PC save](docs/pc-window.png) |
 | ![Backups screen on the Switch](docs/switch-backups.jpg) | ![Backups window on the PC](docs/pc-backups.png) |
+| ![The Switch asks before it replaces a save, slot by slot](docs/switch-confirm.jpg) | ![The PC app on Linux](docs/pc-linux.png) |
+
+The saves in these pictures are made-up examples. The last PC picture is the Linux app.
 
 ## Requirements
 
@@ -64,11 +70,18 @@ The tray icon needs a desktop with StatusNotifierItem support (KDE Plasma, or GN
      cp ~/.local/share/SilkSync/silksync.png ~/.local/share/icons/hicolor/256x256/apps/
      ```
    - Optional: tick **Start on login**. It adds `~/.config/autostart/silksync.desktop`.
-   - If a firewall is on, open port **47810** (TCP and UDP) for the Switch:
+   - **Only if the Switch can't find the PC and a firewall is on:** allow port **47810** (TCP and UDP). Without a firewall, skip this. Use the line for your firewall:
      ```sh
      sudo ufw allow 47810/tcp && sudo ufw allow 47810/udp      # ufw (Ubuntu, Mint)
      sudo firewall-cmd --permanent --add-port=47810/tcp --add-port=47810/udp && sudo firewall-cmd --reload   # firewalld (Fedora)
      ```
+
+### Update from an older version
+
+Update **both** the Switch and the PC. Your backups are kept.
+
+1. **PC:** right-click the SilkSync tray icon and choose **Exit**, then copy the new files over the old ones in the same folder.
+2. **Switch:** copy the `switch` folder to the root of your SD card again and replace the old file.
 
 ## Use
 
@@ -86,7 +99,8 @@ On the Switch, open **SilkSync** from the Homebrew Menu. It finds the PC and sho
 | **R** | Switch user (if several profiles have a Silksong save) |
 | **+** | Exit |
 
-Every sync asks you to confirm first and shows what will replace what.
+Every sync asks you to confirm first and shows what will replace what, slot by slot.
+It copies **every slot that has a save** on the sending side. Slots that are empty there are left alone on the other side.
 
 After sending a save to the PC, if Steam asks about a **cloud conflict** when you start the game, choose the **local** save.
 
@@ -103,7 +117,7 @@ The newest 30 are kept on each side. Folders of your own whose names don't start
 - **On the Switch:** press **L**, pick a backup (hold up/down to scroll, left/right for a page), then **A** (put it on the Switch) or **Y** (put it on the PC).
 - **On the PC:** click **Backups**, pick one, then **Put on this PC**.
 
-Restoring replaces the save slot and its restore points; achievements are never removed. The save being replaced is backed up first, so a restore can always be undone.
+Restoring replaces the save slots in that backup and their restore points; achievements are never removed. The save being replaced is backed up first, so a restore can always be undone.
 **Delete all backups** asks first; on the PC they go to the Recycle Bin (the Trash on Linux), on the Switch they're deleted for good.
 
 ## Achievements — please read
@@ -125,7 +139,7 @@ Changing achievements on your Steam account this way is **at your own risk**.
 - Something went wrong? Your previous save is in the backups (see above). The PC log is `silksync.log` next to `SilkSync.exe`.
 - **Linux: SilkSync does not start**: run it from a terminal. If the error mentions `libICE` or `libSM`, install them. Most desktops already have both:
   `sudo apt install libice6 libsm6` (Ubuntu, Debian), `sudo dnf install libICE libSM` (Fedora) or `sudo pacman -S libice libsm` (Arch).
-- **Linux: "PC not found"**: open port 47810 in the firewall (see Install).
+- **Linux: "PC not found"**: if a firewall is on, allow port 47810 (see Install).
 - **Linux: wrong save folder**: SilkSync picks the newest save among native Steam, Flatpak Steam and Proton.
   To use another folder, start it with `SILKSYNC_PC_SAVE_DIR=/path/to/save/folder`.
 
@@ -167,6 +181,8 @@ The Linux PC app builds on Linux with the [.NET 10 SDK](https://dotnet.microsoft
 
 ## Credits
 
+- [@VioletTides](https://github.com/VioletTides): the Linux version of the PC app ([#2](https://github.com/notrealryan/SilkSync/pull/2))
+- [@brkss](https://github.com/brkss): the fix for saves from a newer game version ([#1](https://github.com/notrealryan/SilkSync/pull/1))
 - [Steam Achievement Manager](https://github.com/gibbed/SteamAchievementManager) by gibbed (zlib license) — `SAM.API.dll`
 - [libnx](https://github.com/switchbrew/libnx) and [devkitPro](https://devkitpro.org)
 - Fonts: [Cinzel](https://github.com/NDISCOVER/Cinzel), [EB Garamond](https://github.com/octaviopardo/EBGaramond12), [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (SIL OFL 1.1)
