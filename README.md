@@ -15,7 +15,7 @@ Play on the Switch, press a button, keep playing on the PC (and back again). No 
 - **Automatic conversion** between the Switch save format and the Steam (PC) format, checked byte-for-byte before anything is written.
 - **Achievements both ways** — achievements earned on the Switch are unlocked on Steam, and Steam's are added to the Switch save.
 - **Backups before every change**, on both sides. Pick any backup and put it back on the Switch or the PC.
-- Shows each save's **completion, exact play time, area** (e.g. *The Slab*), **masks, rosaries and shell shards**, and whether a backup is **the same save** as what you have now
+- Shows **all four save slots** side by side, with each save's **completion, exact play time, area** (e.g. *The Slab*), **masks, rosaries and shell shards**, and whether a backup is **the same save** as what you have now
   (compared by its contents) or how much **older or newer** it is.
 - Warns you when you're about to overwrite a save with **more play time**.
 
@@ -98,9 +98,9 @@ A backup is made automatically before every sync, on whichever side is being rep
 - **PC:** the `backups` folder next to `SilkSync.exe` (or `%LOCALAPPDATA%\SilkSync\backups` if that folder isn't writable)
 - **Linux PC:** the `backups` folder next to `SilkSync` (or `~/.local/share/SilkSync/backups` if that folder isn't writable)
 
-The newest 30 are kept on each side. To restore one:
+The newest 30 are kept on each side. Folders of your own whose names don't start with a date and time are never deleted. To restore one:
 
-- **On the Switch:** press **L**, pick a backup, then **A** (put it on the Switch) or **Y** (put it on the PC).
+- **On the Switch:** press **L**, pick a backup (hold up/down to scroll, left/right for a page), then **A** (put it on the Switch) or **Y** (put it on the PC).
 - **On the PC:** click **Backups**, pick one, then **Put on this PC**.
 
 Restoring replaces the save slot and its restore points; achievements are never removed. The save being replaced is backed up first, so a restore can always be undone.

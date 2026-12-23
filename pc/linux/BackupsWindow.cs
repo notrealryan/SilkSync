@@ -73,20 +73,14 @@ class BackupsWindow : Window {
             var cs = Skin.Measure(chip, Skin.Small);
             g.DrawRectangle(Skin.B(b.Kind == "pc" ? Skin.Crimson : Color.FromRgb(90, 80, 70)), null, new Rect(r.X + 16, r.Y + 21, cs.Width + 12, 22), 11, 11);
             Skin.Text(g, chip, Skin.Small, bone, r.X + 22, r.Y + 23);
-            Skin.Text(g, b.When + (b.Area != "" ? "   ·   " + b.Area : ""), Skin.Bold, bone, r.X + 132, r.Y + 9);
-            Skin.DrawStats(g, b.Slots[0].Item2, r.X + 132, r.Y + 35);
+            var t = b.Shown(w.now); string area = t.Item2.Area;
+            Skin.Text(g, b.When + (area != "" ? "   ·   " + area : ""), Skin.Bold, bone, r.X + 132, r.Y + 9);
+            Skin.DrawStats(g, t.Item2, r.X + 132, r.Y + 35);
             // right: progress, and how it compares with the PC save now
-            Skin.Text(g, b.Summary, Skin.Body, bone, new Rect(r.X, r.Y + 8, r.Width - 16, 24), TextAlignment.Right);
-            bool newer; string cmp = w.Compare(b, out newer);
+            Skin.Text(g, b.Summary(t), Skin.Body, bone, new Rect(r.X, r.Y + 8, r.Width - 16, 24), TextAlignment.Right);
+            bool newer; string cmp = Snap.Compare(t, w.now, out newer);
             Skin.Text(g, cmp, Skin.Small, newer ? Skin.B(150, 225, 160) : Skin.B(Skin.Dim), new Rect(r.X, r.Y + 35, r.Width - 16, 22), TextAlignment.Right);
         }
-    }
-    string Compare(Snap b, out bool newer) {
-        newer = false; var t = b.Slots[0]; var cur = now.FirstOrDefault(x => x.Slot == t.Item1);
-        if (cur == null) return "This PC has no slot " + t.Item1 + " now";
-        if (t.Item2.Hash == cur.Info.Hash) return "Same as your PC save now";
-        string delta = Convert2.Delta(t.Item2.Hours - cur.Info.Hours, out newer);
-        return delta == "same play time" ? "Different from your PC save now (same play time)" : delta + " than your PC save now";
     }
     async void Restore() {
         var b = Selected; if (b == null) return;

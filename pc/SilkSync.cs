@@ -22,6 +22,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -345,12 +346,13 @@ static class Sync {
     public static string BackupRoot { get { return Path.Combine(Root, "backups"); } }
     const int KeepBackups = 30;
     public static string BackupDir(string tag) {
-        var d = Path.Combine(BackupRoot, DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + " " + tag);
+        string d; var t = DateTime.Now;
+        while (Directory.Exists(d = Path.Combine(BackupRoot, t.ToString("yyyy-MM-dd_HH-mm-ss", Convert2.Inv) + " " + tag))) t = t.AddSeconds(1);   // never into an existing one
         Directory.CreateDirectory(d); return d;
     }
     public static void PruneBackups() {
         try {
-            var dirs = Directory.GetDirectories(BackupRoot).OrderBy(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
+            var dirs = Backups.Folders().OrderBy(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
             foreach (var d in dirs.Take(Math.Max(0, dirs.Count - KeepBackups))) Directory.Delete(d, true);
         } catch { }
     }
@@ -371,9 +373,22 @@ static class Sync {
     }
     static void WriteAtomic(string path, byte[] data) {  // never leaves a half-written save behind
         Directory.CreateDirectory(Path.GetDirectoryName(path));
-        var tmp = path + ".silksync-tmp"; File.WriteAllBytes(tmp, data);
-        if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+        var tmp = path + ".silksync-tmp";
+        try { File.WriteAllBytes(tmp, data); if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path); }
+        catch { try { File.Delete(tmp); } catch { } throw; }
     }
+    // Makes a new backup folder and fills it. One that could not be completed (a full disk) is removed again.
+    static string Backup(string tag, Action<string> fill) {
+        var bak = BackupDir(tag);
+        try { fill(bak); } catch { try { Directory.Delete(bak, true); } catch { } throw; }
+        PruneBackups(); return bak;
+    }
+    static string Join(IList<string> x) { return x.Count < 2 ? string.Concat(x) : string.Join(", ", x.Take(x.Count - 1)) + " and " + x[x.Count - 1]; }
+    // "PC slot 1 is now 47%, 28h 24m 13s (v1.1.33182)." or, short enough for the Switch's screen, "PC slots 1, 3 and 4 were replaced."
+    static string SlotsNow(string where, List<string> slots, Func<string, byte[]> plain) {
+        return slots.Count == 1 ? string.Format("{0} slot {1} is now {2}.\n", where, slots[0], Convert2.Summary(plain(slots[0]))) : where + " slots " + Join(slots) + " were replaced.\n";
+    }
+    static string Names(List<string> n) { return n.Count == 0 ? "" : " (" + string.Join(", ", n.Take(4)) + (n.Count > 4 ? " and " + (n.Count - 4) + " more" : "") + ")"; }
 
     public static List<SlotInfo> PcSlots(string dir) {
         var r = new List<SlotInfo>(); if (dir == null) return r;
@@ -393,17 +408,21 @@ static class Sync {
         return sb.ToString();
     }
     public static string Clean(string t) { return (t ?? "").Replace("|", "/").Replace("\t", " ").Replace("\n", " ").Replace(";", ","); }
-    static string VersionNote(string what, string incoming, string existing) {
-        return Convert2.CompareVersion(incoming, existing) > 0
-            ? string.Format("Note: the {0} save is from a newer game version (v{1}) than before (v{2}). Update the game if it won't load.\n", what, incoming, existing) : "";
+    // Only when the game may refuse the save: its RevisionBreak is newer (saves without one: a newer version number).
+    static string VersionNote(string what, byte[] incoming, byte[] existing) {
+        var a = Stamp.Of(incoming); var b = Stamp.Of(existing); string va = Convert2.Read(incoming).Version, vb = Convert2.Read(existing).Version;
+        return (a != null && b != null ? a.RevisionBreak > b.RevisionBreak : Convert2.CompareVersion(va, vb) > 0)
+            ? string.Format("Note: the {0} save is from a newer game version (v{1}) than before (v{2}). Update the game if it won't load.\n", what, va, vb) : "";
     }
 
-    // Switch -> PC. Returns a message for the Switch screen.
+    // Switch -> PC. Returns a message for the Switch screen. (Push and PullFrom run one at a time: the window can restore a
+    // backup while the Switch is syncing.)
+    [MethodImpl(MethodImplOptions.Synchronized)]
     public static string Push(Dictionary<string, byte[]> sw, string pcDir, bool steam, Action<string> log,
                               string tag = "PC save before Switch import", bool keepIncoming = true) {
         if (pcDir == null) throw new Exception("No Silksong save folder on this PC. Start the game on Steam once.");
         if (GameRunning()) throw new Exception("Silksong is running on the PC. Close it and try again.");
-        var slots = sw.Keys.Select(k => UserFile.Match(k)).Where(m => m.Success).Select(m => m.Groups[1].Value).ToList();
+        var slots = sw.Keys.Select(k => UserFile.Match(k)).Where(m => m.Success).Select(m => m.Groups[1].Value).OrderBy(x => x).ToList();
         if (slots.Count == 0) throw new Exception("The Switch save has no user1-4.dat.");
         var outFiles = new Dictionary<string, byte[]>();  // convert everything first; nothing is written if any file fails
         foreach (var kv in sw) {
@@ -413,30 +432,49 @@ static class Sync {
         foreach (var kv in outFiles)
             if (!(UserFile.IsMatch(kv.Key) ? Convert2.PcSaveToSwitch(kv.Value) : Convert2.PcRestoreToSwitch(kv.Value)).SequenceEqual(sw[kv.Key]))
                 throw new Exception("Conversion check failed for " + kv.Key + "; nothing was changed.");
-        var msg = new StringBuilder();
+        var msg = new StringBuilder(SlotsNow("PC", slots, s => sw["user" + s + ".dat"])); string note = "";
         foreach (var s in slots) {
             var old = Path.Combine(pcDir, "user" + s + ".dat");
-            if (File.Exists(old)) try { msg.Append(VersionNote("Switch", Convert2.Read(sw["user" + s + ".dat"]).Version, Convert2.Read(Crypt.Decrypt(File.ReadAllBytes(old))).Version)); } catch { }
+            if (note == "" && File.Exists(old)) try { note = VersionNote("Switch", sw["user" + s + ".dat"], Crypt.Decrypt(File.ReadAllBytes(old))); } catch { }
         }
-        var bak = BackupDir(tag); CopyTree(pcDir, Path.Combine(bak, "pc")); if (keepIncoming) Save(sw, Path.Combine(bak, "from switch"));
-        log("PC save backed up to " + bak); PruneBackups();
-        foreach (var s in slots) {  // restore points of synced slots are replaced as a set
-            var rp = Path.Combine(pcDir, "Restore_Points" + s);
-            if (Directory.Exists(rp)) foreach (var f in Directory.GetFiles(rp, "*.dat"))
-                if (!outFiles.ContainsKey("Restore_Points" + s + "/" + Path.GetFileName(f))) File.Delete(f);
+        msg.Append(note);
+        var bak = Backup(tag, d => { CopyTree(pcDir, Path.Combine(d, "pc")); if (keepIncoming) Save(sw, Path.Combine(d, "from switch")); });
+        log("PC save backed up to " + bak);
+        var touched = new List<string>();
+        try { Apply(outFiles, slots, pcDir, touched); }
+        catch (Exception e) {
+            int bad = PutBack(touched, Path.Combine(bak, "pc"), pcDir);
+            throw new Exception("Could not write the PC save (" + e.Message.Trim() + ") " + (bad == 0 ? "The original save was put back." : bad + " file(s) could not be put back; the original save is in " + bak));
         }
-        foreach (var kv in outFiles) WriteAtomic(Path.Combine(pcDir, kv.Key.Replace('/', Path.DirectorySeparatorChar)), kv.Value);
-        foreach (var kv in outFiles) if (!File.ReadAllBytes(Path.Combine(pcDir, kv.Key.Replace('/', Path.DirectorySeparatorChar))).SequenceEqual(kv.Value)) throw new Exception("Write check failed for " + kv.Key + ". The backup is in " + bak);
-        foreach (var s in slots) msg.Insert(0, string.Format("PC slot {0} is now {1}.\n", s, Convert2.Summary(sw["user" + s + ".dat"])));
         if (steam && sw.ContainsKey("shared.dat")) {
             var want = Achievements.FromSwitchShared(sw["shared.dat"]);
             HashSet<string> have; List<string> fresh; string err;
             if (SteamAch.Call(new[] { "unlock" }.Concat(want), out have, out fresh, out err))
-                msg.AppendFormat("Steam achievements: {0} new{1}, {2} total.\n", fresh.Count, fresh.Count > 0 ? " (" + string.Join(", ", fresh) + ")" : "", have.Count);
+                msg.AppendFormat("Steam achievements: {0} new{1}, {2} total.\n", fresh.Count, Names(fresh), have.Count);
             else msg.Append("Steam achievements skipped: " + err + ".\n");
         }
         msg.Append("If Steam asks about a cloud conflict, choose the LOCAL save.");
         return msg.ToString();
+    }
+
+    static string Local(string dir, string name) { return Path.Combine(dir, name.Replace('/', Path.DirectorySeparatorChar)); }
+    // Writes the converted save and checks every file; touched = what was changed so far.
+    static void Apply(Dictionary<string, byte[]> files, List<string> slots, string pcDir, List<string> touched) {
+        foreach (var kv in files) { WriteAtomic(Local(pcDir, kv.Key), kv.Value); touched.Add(kv.Key); }
+        foreach (var kv in files) if (!File.ReadAllBytes(Local(pcDir, kv.Key)).SequenceEqual(kv.Value)) throw new Exception("Write check failed for " + kv.Key + ".");
+        foreach (var s in slots) {  // restore points of synced slots are replaced as a set
+            var rp = Path.Combine(pcDir, "Restore_Points" + s); if (!Directory.Exists(rp)) continue;
+            foreach (var f in Directory.GetFiles(rp, "*.dat")) {
+                var name = "Restore_Points" + s + "/" + Path.GetFileName(f); if (files.ContainsKey(name)) continue;
+                File.Delete(f); touched.Add(name);
+            }
+        }
+    }
+    static int PutBack(List<string> touched, string from, string pcDir) {
+        int bad = 0;
+        foreach (var name in touched)
+            try { if (File.Exists(Local(from, name))) File.Copy(Local(from, name), Local(pcDir, name), true); else File.Delete(Local(pcDir, name)); } catch { bad++; }
+        return bad;
     }
 
     // The PC save in Switch format; every file is checked to re-encrypt to the PC original.
@@ -463,6 +501,7 @@ static class Sync {
     }
     // Builds what the Switch applies from src (Switch-format user*.dat + restore points): the slots in src
     // replace the Switch's, their restore points are replaced as a set, and achievements are only ever added.
+    [MethodImpl(MethodImplOptions.Synchronized)]
     public static Dictionary<string, byte[]> PullFrom(Dictionary<string, byte[]> sw, Dictionary<string, byte[]> src, string pcDir, bool steam, Action<string> log, string note) {
         var outFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal); var del = new List<string>(); var msg = new StringBuilder(note);
         var slots = src.Keys.Select(k => UserFile.Match(k)).Where(m => m.Success).Select(m => m.Groups[1].Value).OrderBy(x => x).ToList();
@@ -476,11 +515,12 @@ static class Sync {
             foreach (var k in outFiles.Keys.ToList()) outFiles[k] = stamp.Apply(outFiles[k]);
             msg.AppendFormat("The PC's game is newer, so the save was marked as v{0} for the Switch.\n", stamp.Version);
         }
+        msg.Append(SlotsNow("Switch", slots, s => outFiles["user" + s + ".dat"])); string newer = "";
         foreach (var s in slots) {
             foreach (var k in sw.Keys.Where(k => k.StartsWith("Restore_Points" + s + "/") && !outFiles.ContainsKey(k))) del.Add(k);
-            msg.AppendFormat("Switch slot {0} is now {1}.\n", s, Convert2.Summary(outFiles["user" + s + ".dat"]));
-            byte[] old; if (sw.TryGetValue("user" + s + ".dat", out old)) try { msg.Append(VersionNote("PC", Convert2.Read(outFiles["user" + s + ".dat"]).Version, Convert2.Read(old).Version)); } catch { }
+            byte[] old; if (newer == "" && sw.TryGetValue("user" + s + ".dat", out old)) try { newer = VersionNote("PC", outFiles["user" + s + ".dat"], old); } catch { }
         }
+        msg.Append(newer);
         if (sw.ContainsKey("shared.dat")) {  // achievements: Steam + PC local record -> Switch list
             var known = SafeSchema(); var want = new HashSet<string>();
             var pcShared = pcDir == null ? null : Path.Combine(pcDir, "shared.dat");
@@ -492,10 +532,10 @@ static class Sync {
             }
             List<string> added; var ns = Achievements.AddToSwitchShared(sw["shared.dat"], want, out added);
             if (added.Count > 0) outFiles["shared.dat"] = ns;
-            msg.AppendFormat("Switch achievements: {0} added{1}.\n", added.Count, added.Count > 0 ? " (" + string.Join(", ", added) + ")" : "");
+            msg.AppendFormat("Switch achievements: {0} added{1}.\n", added.Count, Names(added));
         }
-        var bak = BackupDir("Switch save before PC import"); Save(sw, Path.Combine(bak, "switch (before)")); Save(outFiles, Path.Combine(bak, "sent to switch"));
-        log("Switch save backed up to " + bak); PruneBackups();
+        var bak = Backup("Switch save before PC import", d => { Save(sw, Path.Combine(d, "switch (before)")); Save(outFiles, Path.Combine(d, "sent to switch")); });
+        log("Switch save backed up to " + bak);
         var result = outFiles.ToList();
         if (del.Count > 0) result.Add(new KeyValuePair<string, byte[]>("__delete__", Encoding.UTF8.GetBytes(string.Join("\n", del))));
         result.Add(new KeyValuePair<string, byte[]>("__message__", Encoding.UTF8.GetBytes(msg.ToString().TrimEnd())));
@@ -508,16 +548,32 @@ static class Sync {
 //   <folder>/pc              the PC save (PC format) as it was before something replaced it
 //   <folder>/from switch     the Switch save the PC received
 //   <folder>/switch (before) the Switch save as it was before the PC replaced it
-class Snap { public string Id, When, Kind, Label; public List<Tuple<int, Convert2.Info>> Slots = new List<Tuple<int, Convert2.Info>>();
-    public string Summary { get { var t = Slots[0]; return string.Format(Convert2.Inv, "Slot {0}:  {1:0}%  \u00B7  {2}", t.Item1, t.Item2.Pct, Convert2.Hm(t.Item2.Hours)) + (Slots.Count > 1 ? "  (+ more slots)" : ""); } }
-    public string Area { get { return Slots[0].Item2.Area; } } }
+class Snap {
+    public string Id, When, Kind, Label; public List<Tuple<int, Convert2.Info>> Slots = new List<Tuple<int, Convert2.Info>>();
+    // The slot a row shows: the first one that differs from the PC save now, so that "Same as ..." is only said when
+    // every slot is the same. Otherwise the first slot.
+    public Tuple<int, Convert2.Info> Shown(List<SlotInfo> now) {
+        return Slots.FirstOrDefault(t => !now.Any(x => x.Slot == t.Item1 && x.Info.Hash == t.Item2.Hash)) ?? Slots[0];
+    }
+    public string Summary(Tuple<int, Convert2.Info> t) {
+        var rest = Slots.Where(x => x.Item1 != t.Item1).Select(x => x.Item1.ToString()).ToList();
+        return string.Format(Convert2.Inv, "Slot {0}:  {1:0}%  \u00B7  {2}", t.Item1, t.Item2.Pct, Convert2.Hm(t.Item2.Hours)) + (rest.Count == 0 ? "" : "  (+ slot" + (rest.Count > 1 ? "s " : " ") + string.Join(", ", rest) + ")");
+    }
+    public static string Compare(Tuple<int, Convert2.Info> t, List<SlotInfo> now, out bool newer) {
+        newer = false; var cur = now.FirstOrDefault(x => x.Slot == t.Item1);
+        if (cur == null) return "This PC has no slot " + t.Item1 + " now";
+        if (t.Item2.Hash == cur.Info.Hash) return "Same as your PC save now";
+        string delta = Convert2.Delta(t.Item2.Hours - cur.Info.Hours, out newer);
+        return delta == "same play time" ? "Different from your PC save now (same play time)" : delta + " than your PC save now";
+    }
+}
 static class Backups {
     static readonly string[][] Subs = { new[] { "pc", "pc", "" }, new[] { "from switch", "switch", "The Switch save that was sent to this PC" },
                                         new[] { "switch (before)", "switch", "Taken just before the PC's save replaced it" } };
     public static List<Snap> List() {
         var r = new List<Snap>();
         if (!Directory.Exists(Sync.BackupRoot)) return r;
-        foreach (var dir in Directory.GetDirectories(Sync.BackupRoot).OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)) {
+        foreach (var dir in Folders().OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)) {
             string name = Path.GetFileName(dir); DateTime t;
             if (name.Length < 20 || !DateTime.TryParseExact(name.Substring(0, 19), "yyyy-MM-dd_HH-mm-ss", Convert2.Inv, System.Globalization.DateTimeStyles.None, out t)) continue;
             string tag = name.Substring(20);
@@ -559,7 +615,10 @@ static class Backups {
     public static string WhenOf(string id) {
         DateTime t; return id != null && id.Length >= 19 && DateTime.TryParseExact(id.Substring(0, 19), "yyyy-MM-dd_HH-mm-ss", Convert2.Inv, System.Globalization.DateTimeStyles.None, out t) ? t.ToString("yyyy-MM-dd HH:mm") : id;
     }
-    public static string[] Folders() { return Directory.Exists(Sync.BackupRoot) ? Directory.GetDirectories(Sync.BackupRoot) : new string[0]; }
+    // Our own backup folders start with "yyyy-MM-dd_HH-mm-ss "; anything else in there belongs to the user and is left alone.
+    public static string[] Folders() {
+        return Directory.Exists(Sync.BackupRoot) ? Directory.GetDirectories(Sync.BackupRoot).Where(d => Regex.IsMatch(Path.GetFileName(d), "^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2} .")).ToArray() : new string[0];
+    }
     public static int ClearToRecycleBin() {
         int n = 0;
         foreach (var d in Folders()) {
@@ -607,9 +666,15 @@ class Server {
         var h = new byte[12]; BitConverter.GetBytes(Magic).CopyTo(h, 0); BitConverter.GetBytes(status).CopyTo(h, 4); BitConverter.GetBytes((uint)p.Length).CopyTo(h, 8);
         s.Write(h, 0, 12); s.Write(p, 0, p.Length); s.Flush();
     }
+    // The save on the PC has already been changed when this is sent, so a Switch that went away is not a failed sync.
+    void Answer(Stream s, string m) {
+        try { Reply(s, 0, Encoding.UTF8.GetBytes(m)); } catch (Exception e) { log("The Switch stopped listening before it got the result (" + e.Message.Trim() + "). The save on the PC is fine."); }
+    }
     void Handle(TcpClient c) {
-        c.ReceiveTimeout = c.SendTimeout = 120000; var s = c.GetStream();
-        var h = ReadN(s, 12); if (BitConverter.ToUInt32(h, 0) != Magic) return;
+        // One connection is served at a time, so one that sends nothing must not hold up the others for long.
+        c.ReceiveTimeout = 5000; c.SendTimeout = 120000; var s = c.GetStream();
+        byte[] h; try { h = ReadN(s, 12); } catch (IOException) { return; }   // only a check whether the port is open
+        c.ReceiveTimeout = 30000; if (BitConverter.ToUInt32(h, 0) != Magic) return;
         uint cmd = BitConverter.ToUInt32(h, 4); long len = BitConverter.ToUInt32(h, 8);
         if (len > 64 * 1024 * 1024) return;
         var payload = ReadN(s, (int)len); string who = ((IPEndPoint)c.Client.RemoteEndPoint).Address.ToString();
@@ -625,7 +690,7 @@ class Server {
             if (cmd == 6) {  // restore a PC backup onto the PC
                 string id = Encoding.UTF8.GetString(payload);
                 state("Restoring a backup on the PC..."); var m = Backups.RestoreToPc(id, log);
-                notify(m, false); Reply(s, 0, Encoding.UTF8.GetBytes(m)); state("Last: backup restored on the PC at " + DateTime.Now.ToString("HH:mm")); return;
+                notify(m, false); Answer(s, m); state("Last: backup restored on the PC at " + DateTime.Now.ToString("HH:mm")); return;
             }
             string snapId = null;
             if (cmd == 5) {  // payload: u16 idLen, id, then the Switch's current save
@@ -636,14 +701,14 @@ class Server {
             if (cmd == 2) {
                 state("Receiving the Switch save..."); log("Switch " + who + " sent its save (" + sw.Count + " files)");
                 var m = Sync.Push(sw, Sync.FindPcSaveDir(), true, log);
-                log("Switch \u2192 PC done. " + m); notify("Switch save applied on the PC.\n" + m, false); Reply(s, 0, Encoding.UTF8.GetBytes(m));
+                log("Switch \u2192 PC done. " + m); notify("Switch save applied on the PC.\n" + m, false); Answer(s, m);
                 state("Last sync: Switch \u2192 PC at " + DateTime.Now.ToString("HH:mm"));
             } else if (cmd == 3 || cmd == 5) {
                 state("Sending the PC save..."); log("Switch " + who + (cmd == 3 ? " asked for the PC save" : " asked for backup " + snapId));
                 var o = cmd == 3 ? Sync.Pull(sw, Sync.FindPcSaveDir(), true, log)
                                  : Sync.PullFrom(sw, Backups.Load(snapId), Sync.FindPcSaveDir(), true, log, "Restored the PC backup from " + Backups.WhenOf(snapId) + ".\n");
                 var m = Encoding.UTF8.GetString(o["__message__"]);
-                log("PC \u2192 Switch done. " + m); notify("PC save sent to the Switch.\n" + m, false); Reply(s, 0, Archive.Write(o));
+                Reply(s, 0, Archive.Write(o)); log("PC \u2192 Switch done. " + m); notify("PC save sent to the Switch.\n" + m, false);
                 state("Last sync: PC \u2192 Switch at " + DateTime.Now.ToString("HH:mm"));
             } else Reply(s, 1, Encoding.UTF8.GetBytes("unknown command"));
         } catch (Exception e) {
@@ -767,27 +832,30 @@ class MainForm : Form {
         string warn = gameRunning ? "Silksong is running \u2014 close it before syncing." : !steamRunning ? "Steam is not running \u2014 achievements won't sync." : "";
         if (warn != "") g.DrawString(warn, Theme.Small, new SolidBrush(Color.FromArgb(255, 170, 170)), 66, 228);
 
-        // PC save
-        Card(g, new RectangleF(28, 268, 564, 168), "PC SAVE");
-        float y = 322;
+        // PC save. Several slots get smaller rows, and a fourth one takes some room from the activity list.
+        bool small = slots.Count > 1; int saveH = small ? Math.Max(168, 62 + 38 * slots.Count) : 168;
+        Card(g, new RectangleF(28, 268, 564, saveH), "PC SAVE");
+        float y = small ? 319 : 322;
         if (slots.Count == 0) g.DrawString("No Silksong save on this PC yet.", Theme.Body, dim, 48, y);
-        foreach (var s in slots.Take(2)) {
-            g.DrawString("SLOT " + s.Slot, Theme.Small, dim, 48, y);
-            g.DrawString(string.Format(Convert2.Inv, "{0:0}%", s.Info.Pct), Theme.Big, bone, 44, y + 16);
-            g.DrawString(Convert2.Hm(s.Info.Hours) + " played" + (s.Info.Area != "" ? "   \u00B7   " + s.Info.Area : ""), Theme.Bold, bone, 150, y + 18);
-            float ex = Theme.DrawStats(g, s.Info, 150, y + 40);
+        foreach (var s in slots) {
+            string pct = string.Format(Convert2.Inv, "{0:0}%", s.Info.Pct), area = s.Info.Area != "" ? "   \u00B7   " + s.Info.Area : ""; float y2 = y + (small ? 19 : 40);
+            if (small && s != slots[0]) g.FillRectangle(new SolidBrush(Color.FromArgb(28, Theme.Bone)), 48, y - 2, 524, 1);
+            g.DrawString("SLOT " + s.Slot, Theme.Small, dim, 48, y + (small ? 2 : 0));
+            if (small) { g.DrawString(pct, Theme.Bold, bone, 48, y + 17); g.DrawString(Convert2.Hm(s.Info.Hours) + area, Theme.Bold, bone, 150, y); }
+            else { g.DrawString(pct, Theme.Big, bone, 44, y + 16); g.DrawString(Convert2.Hm(s.Info.Hours) + " played" + area, Theme.Bold, bone, 150, y + 18); }
+            float ex = Theme.DrawStats(g, s.Info, 150, y2);
             string meta = "   \u00B7   saved " + s.Saved.ToString("yyyy-MM-dd HH:mm") + "   \u00B7   v" + s.Info.Version;
             if (ex + g.MeasureString(meta, Theme.Small).Width > 576) meta = "   \u00B7   saved " + s.Saved.ToString("yyyy-MM-dd HH:mm");
-            g.DrawString(meta, Theme.Small, dim, ex, y + 40);
-            y += 54;
+            g.DrawString(meta, Theme.Small, dim, ex, y2);
+            y += small ? 38 : 54;
         }
-        if (slots.Count > 2) g.DrawString("+" + (slots.Count - 2) + " more slot(s)", Theme.Small, dim, 48, y);
 
         // activity
-        Card(g, new RectangleF(28, 452, 564, 172), "ACTIVITY");
-        y = 506;
+        int top = 268 + saveH + 16;
+        Card(g, new RectangleF(28, top, 564, 624 - top), "ACTIVITY");
+        y = top + 54;
         if (Activity.Count == 0) g.DrawString("Open SilkSync on the Switch to sync.", Theme.Body, dim, 48, y);
-        foreach (var a in Activity.Take(5)) {
+        foreach (var a in Activity.Take((624 - top - 54) / 22)) {
             g.DrawString(a, Theme.Small, a.Contains("FAILED") ? new SolidBrush(Color.FromArgb(255, 170, 170)) : dim, new RectangleF(48, y, 524, 20), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
             y += 22;
         }
@@ -843,20 +911,14 @@ class BackupsForm : Form {
         var cs = g.MeasureString(chip, Theme.Small);
         using (var p = Theme.Round(new RectangleF(r.X + 16, r.Y + 21, cs.Width + 12, 22), 11)) g.FillPath(new SolidBrush(b.Kind == "pc" ? Theme.Crimson : Color.FromArgb(90, 80, 70)), p);
         g.DrawString(chip, Theme.Small, new SolidBrush(Theme.Bone), r.X + 22, r.Y + 23);
-        g.DrawString(b.When + (b.Area != "" ? "   \u00B7   " + b.Area : ""), Theme.Bold, new SolidBrush(Theme.Bone), r.X + 132, r.Y + 9);
-        Theme.DrawStats(g, b.Slots[0].Item2, r.X + 132, r.Y + 35);
+        var t = b.Shown(now); string area = t.Item2.Area;
+        g.DrawString(b.When + (area != "" ? "   \u00B7   " + area : ""), Theme.Bold, new SolidBrush(Theme.Bone), r.X + 132, r.Y + 9);
+        Theme.DrawStats(g, t.Item2, r.X + 132, r.Y + 35);
         // right: progress, and how it compares with the PC save now
         var right = new StringFormat { Alignment = StringAlignment.Far };
-        g.DrawString(b.Summary, Theme.Body, new SolidBrush(Theme.Bone), new RectangleF(r.X, r.Y + 8, r.Width - 16, 24), right);
-        bool newer; string cmp = Compare(b, out newer);
+        g.DrawString(b.Summary(t), Theme.Body, new SolidBrush(Theme.Bone), new RectangleF(r.X, r.Y + 8, r.Width - 16, 24), right);
+        bool newer; string cmp = Snap.Compare(t, now, out newer);
         g.DrawString(cmp, Theme.Small, new SolidBrush(newer ? Color.FromArgb(150, 225, 160) : Theme.Dim), new RectangleF(r.X, r.Y + 35, r.Width - 16, 22), right);
-    }
-    string Compare(Snap b, out bool newer) {
-        newer = false; var t = b.Slots[0]; var cur = now.FirstOrDefault(x => x.Slot == t.Item1);
-        if (cur == null) return "This PC has no slot " + t.Item1 + " now";
-        if (t.Item2.Hash == cur.Info.Hash) return "Same as your PC save now";
-        string delta = Convert2.Delta(t.Item2.Hours - cur.Info.Hours, out newer);
-        return delta == "same play time" ? "Different from your PC save now (same play time)" : delta + " than your PC save now";
     }
     void Restore() {
         var b = list.SelectedItem as Snap; if (b == null) return;
@@ -949,7 +1011,7 @@ static class Program {
 #endif
         if (args.Length > 0 && args[0] == "--steam") return SteamAch.Run(args);
         if (args.Length == 3 && args[0] == "--test-push") { Console.WriteLine(Sync.Push(Archive.ReadDir(args[1]), args[2], false, Console.WriteLine)); return 0; }
-        if (args.Length == 1 && args[0] == "--test-backups") { foreach (var b in Backups.List()) Console.WriteLine(b.Id + " | " + b.When + " | " + b.Label + " | " + b.Summary); return 0; }
+        if (args.Length == 1 && args[0] == "--test-backups") { foreach (var b in Backups.List()) Console.WriteLine(b.Id + " | " + b.When + " | " + b.Label + " | " + b.Summary(b.Slots[0])); return 0; }
         if (args.Length == 3 && args[0] == "--test-restore-pc") { Console.WriteLine(Backups.RestoreToPc(args[1], Console.WriteLine, args[2])); return 0; }
         if (args.Length == 4 && args[0] == "--test-pull-backup") {
             foreach (var f in Sync.PullFrom(Archive.ReadDir(args[2]), Backups.Load(args[1]), null, false, Console.WriteLine, "Restored the PC backup from " + Backups.WhenOf(args[1]) + ".\n")) {

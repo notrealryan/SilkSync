@@ -75,27 +75,30 @@ class MainWindow : Window {
         string warn = gameRunning ? "Silksong is running — close it before syncing." : !steamRunning ? "Steam is not running — achievements won't sync." : "";
         if (warn != "") Skin.Text(g, warn, Skin.Small, red, 66, 228);
 
-        // PC save
-        Card(g, new Rect(28, 268, 564, 168), "PC SAVE");
-        double y = 322;
+        // PC save. Several slots get smaller rows, and a fourth one takes some room from the activity list.
+        bool small = slots.Count > 1; int saveH = small ? Math.Max(168, 62 + 38 * slots.Count) : 168;
+        Card(g, new Rect(28, 268, 564, saveH), "PC SAVE");
+        double y = small ? 319 : 322;
         if (slots.Count == 0) Skin.Text(g, "No Silksong save on this PC yet.", Skin.Body, dim, 48, y);
-        foreach (var s in slots.Take(2)) {
-            Skin.Text(g, "SLOT " + s.Slot, Skin.Small, dim, 48, y);
-            Skin.Text(g, string.Format(Convert2.Inv, "{0:0}%", s.Info.Pct), Skin.Big, bone, 44, y + 16);
-            Skin.Text(g, Convert2.Hm(s.Info.Hours) + " played" + (s.Info.Area != "" ? "   ·   " + s.Info.Area : ""), Skin.Bold, bone, 150, y + 18);
-            double ex = Skin.DrawStats(g, s.Info, 150, y + 40);
+        foreach (var s in slots) {
+            string pct = string.Format(Convert2.Inv, "{0:0}%", s.Info.Pct), area = s.Info.Area != "" ? "   ·   " + s.Info.Area : ""; double y2 = y + (small ? 19 : 40);
+            if (small && s != slots[0]) g.FillRectangle(Skin.B(Skin.A(28, Skin.Bone)), new Rect(48, y - 2, 524, 1));
+            Skin.Text(g, "SLOT " + s.Slot, Skin.Small, dim, 48, y + (small ? 2 : 0));
+            if (small) { Skin.Text(g, pct, Skin.Bold, bone, 48, y + 17); Skin.Text(g, Convert2.Hm(s.Info.Hours) + area, Skin.Bold, bone, 150, y); }
+            else { Skin.Text(g, pct, Skin.Big, bone, 44, y + 16); Skin.Text(g, Convert2.Hm(s.Info.Hours) + " played" + area, Skin.Bold, bone, 150, y + 18); }
+            double ex = Skin.DrawStats(g, s.Info, 150, y2);
             string meta = "   ·   saved " + s.Saved.ToString("yyyy-MM-dd HH:mm") + "   ·   v" + s.Info.Version;
             if (ex + Skin.Measure(meta, Skin.Small).Width > 576) meta = "   ·   saved " + s.Saved.ToString("yyyy-MM-dd HH:mm");
-            Skin.Text(g, meta, Skin.Small, dim, ex, y + 40);
-            y += 54;
+            Skin.Text(g, meta, Skin.Small, dim, ex, y2);
+            y += small ? 38 : 54;
         }
-        if (slots.Count > 2) Skin.Text(g, "+" + (slots.Count - 2) + " more slot(s)", Skin.Small, dim, 48, y);
 
         // activity
-        Card(g, new Rect(28, 452, 564, 172), "ACTIVITY");
-        y = 506;
+        int top = 268 + saveH + 16;
+        Card(g, new Rect(28, top, 564, 624 - top), "ACTIVITY");
+        y = top + 54;
         if (Activity.Count == 0) Skin.Text(g, "Open SilkSync on the Switch to sync.", Skin.Body, dim, 48, y);
-        foreach (var a in Activity.Take(5)) {
+        foreach (var a in Activity.Take((624 - top - 54) / 22)) {
             Skin.Text(g, a, Skin.Small, a.Contains("FAILED") ? red : dim, new Rect(48, y, 524, 20), TextAlignment.Left, true);
             y += 22;
         }

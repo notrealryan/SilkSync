@@ -182,40 +182,65 @@ static int drawStats(int x, int y, const Slot *b, bool draw) {
     }
     return w;
 }
-static void drawCard(int x, int y, int w, int h, const char *title, const char *sub, Slot *mine, Slot *other, const char *empty) {
+// The "more play time" tag, right-aligned at x1.
+static bool hasMoreTime(const Slot *a, const Slot *b) { return a->have && b->have && !sameSave(a, b) && secsOf(a->hours) > secsOf(b->hours); }
+static void drawMoreTag(int x1, int y) {
+    const char *t = "MORE PLAY TIME"; int tw = textWidth(F_SMALL, t);
+    fillRound(x1 - tw - 24, y, tw + 24, 28, 14, C_CRIMSON);
+    drawText(F_SMALL, x1 - tw - 12, y + 2, C_BONE, t);
+}
+// show[1..4] = the slots to list. Both cards list the same ones, so a slot is on the same row on each side.
+// One or two slots get the large layout; three or four get two-line rows so that all of them fit.
+static void drawCard(int x, int y, int w, int h, const char *title, const char *sub, const Slot *mine, const Slot *other, const bool *show, const char *empty) {
     fillRound(x, y, w, h, 18, COL(16, 6, 9, 200));
     strokeRound(x, y, w, h, 18, COL(237, 227, 209, 60));
     fillRect(x + 28, y + 68, w - 56, 1, COL(196, 40, 58, 140));
     drawText(F_HEAD, x + 28, y + 24, C_BONE, title);
     if (sub && *sub) { int sw = textWidth(F_SMALL, sub); drawText(F_SMALL, x + w - 28 - sw, y + 30, C_DIM, sub); }
-    int yy = y + 86, any = 0;
-    for (int s = 1; s <= 4; s++) {
-        if (!mine[s].have) continue;
-        any = 1;
-        char b[96];
+    int any = 0, rows = 0;
+    for (int s = 1; s <= 4; s++) { any += mine[s].have; rows += show[s]; }
+    if (!any) { drawTextWrap(F_BODY, x + 28, y + 96, w - 56, C_DIM, empty); return; }
+    bool small = rows > 2; int yy = y + (small ? 80 : 86), x1 = x + w - 28; const int rowH = small ? 63 : 126;
+    for (int s = 1, row = 0; s <= 4; s++) {
+        if (!show[s]) continue;
+        const Slot *m = &mine[s]; char b[96], pt[32];
+        if (small && row++) fillRect(x + 28, yy - 4, w - 56, 1, COL(237, 227, 209, 22));
         snprintf(b, sizeof b, "SLOT %d", s); drawText(F_SMALL, x + 28, yy + 2, C_DIM, b);
-        if (other[s].have && !sameSave(&mine[s], &other[s]) && secsOf(mine[s].hours) > secsOf(other[s].hours)) {   // "more play time" tag on the slot's title row
-            const char *t = "MORE PLAY TIME"; int tw = textWidth(F_SMALL, t);
-            fillRound(x + w - 28 - tw - 24, yy, tw + 24, 28, 14, C_CRIMSON);
-            drawText(F_SMALL, x + w - 28 - tw - 12, yy + 2, C_BONE, t);
+        if (!m->have) { drawText(F_BODY, x + (small ? 124 : 150), yy + (small ? 12 : 30), COL(237, 227, 209, 105), "Empty"); yy += rowH; continue; }
+        fmtPlay(m->hours, pt, sizeof pt);
+        bool more = hasMoreTime(m, &other[s]);
+        if (small) {
+            snprintf(b, sizeof b, "%.0f%%", m->pct); drawText(F_BOLD, x + 28, yy + 25, C_BONE, b);
+            // line 1: play time, area, and always the game version; a long area gets the small font so that all of it fits
+            char v[32]; snprintf(v, sizeof v, "v%s", m->ver); int vx = x1 - textWidth(F_SMALL, v);
+            drawText(F_SMALL, vx, yy + 2, C_DIM, v);
+            snprintf(b, sizeof b, "%s%s%s", pt, m->area[0] ? "  \xC2\xB7  " : "", m->area);
+            bool fits = x + 124 + textWidth(F_BODY, b) + 12 <= vx; drawText(fits ? F_BODY : F_SMALL, x + 124, yy + (fits ? -2 : 2), C_BONE, b);
+            // line 2: what the save holds, then the tag, or when it was saved (without "saved" if there is no room for it)
+            int left = x + 124 + drawStats(x + 124, yy + 28, m, true) + 20;
+            if (more) drawMoreTag(x1, yy + 27);
+            else if (m->when[0]) {
+                snprintf(b, sizeof b, "saved %s", m->when); const char *t = left + textWidth(F_SMALL, b) <= x1 ? b : m->when;
+                drawText(F_SMALL, x1 - textWidth(F_SMALL, t), yy + 28, C_DIM, t);
+            }
+        } else {
+            if (more) drawMoreTag(x1, yy);   // on the slot's title row
+            snprintf(b, sizeof b, "%.0f%%", m->pct); drawText(F_BIG, x + 28, yy + 24, C_BONE, b);
+            snprintf(b, sizeof b, "%s played%s%s", pt, m->area[0] ? "  \xC2\xB7  " : "", m->area);
+            drawText(F_BODY, x + 150, yy + 30, C_BONE, b);
+            // what the save holds, then the game version and when it was saved
+            drawStats(x + 150, yy + 62, m, true);
+            snprintf(b, sizeof b, "v%s%s%s", m->ver, m->when[0] ? "  \xC2\xB7  saved " : "", m->when);
+            drawText(F_SMALL, x + 150, yy + 92, C_DIM, b);
         }
-        snprintf(b, sizeof b, "%.0f%%", mine[s].pct); drawText(F_BIG, x + 28, yy + 24, C_BONE, b);
-        char pt[32]; fmtPlay(mine[s].hours, pt, sizeof pt);
-        snprintf(b, sizeof b, "%s played%s%s", pt, mine[s].area[0] ? "  \xC2\xB7  " : "", mine[s].area);
-        drawText(F_BODY, x + 150, yy + 30, C_BONE, b);
-        // what the save holds, then the game version and when it was saved
-        drawStats(x + 150, yy + 62, &mine[s], true);
-        snprintf(b, sizeof b, "v%s%s%s", mine[s].ver, mine[s].when[0] ? "  \xC2\xB7  saved " : "", mine[s].when);
-        drawText(F_SMALL, x + 150, yy + 92, C_DIM, b);
-        yy += 126;
-        if (yy > y + h - 120) break;
+        yy += rowH;
     }
-    if (!any) drawTextWrap(F_BODY, x + 28, y + 96, w - 56, C_DIM, empty);
 }
 
 static void drawHints(void) {
     const char *l[7] = { "A", "Y", "X", "\xE2\x88\x92", "L" }, *t[7] = { "Send to PC", "Get from PC", "Refresh", "PC address", "Backups" };
     int n = 5;
+    if (g_userCount == 0) { l[0] = "+"; t[0] = "Exit"; drawHintBar(l, t, 1); return; }   // no save to work with
     if (g_userCount > 1) { l[n] = "R"; t[n++] = "Switch user"; }
     l[n] = "+"; t[n++] = "Exit";
     drawHintBar(l, t, n);
@@ -232,9 +257,10 @@ static void drawScreen(void) {
     fillCircle(SCR_W / 2, 160.5f, 4, C_CRIMSON);
 
     char swSub[96]; snprintf(swSub, sizeof swSub, "%s", g_userCount ? g_users[g_user].nick : "");
-    drawCard(56, 186, 560, 336, "SWITCH", swSub, g_sw, g_pcSlots, g_swRead ? "No save slots yet." : "Could not read the save.");
-    drawCard(664, 186, 560, 336, "PC", g_havePc ? g_pcName : "not connected", g_pcSlots, g_sw,
-             g_havePc ? "No Silksong save on the PC yet." : "Open SilkSync on the PC, then press X. Or press \xE2\x88\x92 to type its address.");
+    bool show[5] = {0}; for (int s = 1; s <= 4; s++) show[s] = g_sw[s].have || g_pcSlots[s].have;
+    drawCard(56, 186, 560, 336, "SWITCH", swSub, g_sw, g_pcSlots, show, !g_userCount ? "No Silksong save yet." : g_swRead ? "No save slots yet." : "Could not read the save.");
+    drawCard(664, 186, 560, 336, "PC", g_havePc ? g_pcName : "not connected", g_pcSlots, g_sw, show,
+             !g_userCount ? "" : g_havePc ? "No Silksong save on the PC yet." : "Open SilkSync on the PC, then press X. Or press \xE2\x88\x92 to type its address.");
 
     const char *msg = g_status[0] ? g_status : g_pcWarn;
     if (*msg) {
@@ -248,31 +274,51 @@ static void drawScreen(void) {
     drawHints();
 }
 
-static void overlay(const char *title, const char *body, bool askConfirm) {
+typedef enum { DLG_WAIT, DLG_CONFIRM, DLG_OK } Dialog;   // no buttons / Confirm + Cancel / OK
+static void overlay(const char *title, const char *body, Dialog kind) {
     drawScreen();
     fillRect(0, 0, SCR_W, SCR_H, COL(6, 2, 4, 170));
-    int w = 760, h = askConfirm ? 330 : 190, x = (SCR_W - w) / 2, y = (SCR_H - h) / 2 - 20;
+    // as tall as the text needs; very long texts get a wider box and the small font
+    FontId f = F_BODY; int w = 760, h, foot = kind == DLG_WAIT ? 24 : 98, minH = kind == DLG_WAIT ? 190 : kind == DLG_OK ? 240 : 330;
+    h = 92 + wrapLines(f, w - 72, body) * fontLine(f) + foot;
+    if (h > 640) { f = F_SMALL; w = 1100; h = 92 + wrapLines(f, w - 72, body) * fontLine(f) + foot; }
+    if (h < minH) h = minH;
+    if (h > 700) h = 700;
+    int x = (SCR_W - w) / 2, y = (SCR_H - h) / 2 - 20; if (y < 10) y = 10;
     fillRound(x, y, w, h, 22, COL(24, 9, 13, 245));
     strokeRound(x, y, w, h, 22, COL(196, 40, 58, 200));
     drawText(F_HEAD, x + 36, y + 30, C_BONE, title);
     fillRect(x + 36, y + 74, w - 72, 1, COL(196, 40, 58, 160));
-    drawTextWrap(F_BODY, x + 36, y + 92, w - 72, C_BONE, body);
-    if (askConfirm) {   // buttons centred along the bottom of the dialog
-        int bw = buttonWidth("Confirm") + 48 + buttonWidth("Cancel"), bx = x + (w - bw) / 2, by = y + h - 58;
+    drawTextWrapN(f, x + 36, y + 92, w - 72, C_BONE, body, (h - 92 - foot) / fontLine(f));
+    if (kind != DLG_WAIT) {   // buttons centred along the bottom of the dialog
+        const char *yes = kind == DLG_OK ? "OK" : "Confirm";
+        int bw = buttonWidth(yes) + (kind == DLG_OK ? 0 : 48 + buttonWidth("Cancel")), bx = x + (w - bw) / 2, by = y + h - 58;
         fillRect(x + 36, by - 16, w - 72, 1, COL(237, 227, 209, 40));
-        drawButton(bx, by, "A", "Confirm", NULL); drawButton(bx + buttonWidth("Confirm") + 48, by, "B", "Cancel", NULL);
+        drawButton(bx, by, "A", yes, NULL);
+        if (kind == DLG_CONFIRM) drawButton(bx + buttonWidth(yes) + 48, by, "B", "Cancel", NULL);
     }
     gfxPresent();
 }
 
+// Waits for one of these buttons. Directions repeat while they are held, for the backups list.
 static u64 waitButtons(u64 mask) {
+    const u64 dirs = HidNpadButton_AnyUp | HidNpadButton_AnyDown | HidNpadButton_AnyLeft | HidNpadButton_AnyRight;
+    static PadRepeater rep; static bool ready = false;
+    if (!ready) { padRepeaterInitialize(&rep, 24, 5); ready = true; }
     while (appletMainLoop()) {
-        padUpdate(&pad);
-        u64 k = padGetButtonsDown(&pad);
+        padUpdate(&pad); padRepeaterUpdate(&rep, padGetButtons(&pad) & dirs);
+        u64 k = padGetButtonsDown(&pad) | padRepeaterGetButtons(&rep);
         if (k & mask) return k;
         svcSleepThread(16000000);
     }
     return HidNpadButton_Plus;
+}
+static bool confirmed(void) { return waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus) & HidNpadButton_A; }
+// A result too long for the box under the cards is shown in full first.
+static void showLongStatus(void) {
+    if (!g_status[0] || wrapLines(F_SMALL, SCR_W - 160, g_status) <= 4) return;
+    overlay(g_statusErr ? "THAT DIDN'T WORK" : "DONE", g_status, DLG_OK);
+    waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus);
 }
 
 // ================================================================ save access
@@ -305,6 +351,8 @@ static void findUsers(void) {
         int k = 0; for (const char *c = u->nick; *c && k < 63; c++) u->safe[k++] = (strchr("\\/:*?\"<>|", *c) || (u8)*c < 32) ? '_' : *c;
         u->safe[k] = 0; if (!k) strcpy(u->safe, "user");
     }
+    AccountUid last;   // start with the user who last used the console
+    if (R_SUCCEEDED(accountGetLastOpenedUser(&last))) for (int i = 0; i < g_userCount; i++) if (!memcmp(&g_users[i].uid, &last, sizeof last)) g_user = i;
 }
 
 static bool readFile(const char *path, Buf *out) {
@@ -377,29 +425,38 @@ static void removeTree(const char *path) {
     }
     rmdir(path);
 }
-static void pruneBackups(void) {  // keep the newest KEEP_BACKUPS folders (names start with a timestamp)
+// Our own backup folders start with "YYYY-MM-DD_HH-MM-SS "; anything else in there belongs to the user and is left alone.
+static bool isBackupName(const char *n) {
+    static const char pat[] = "0000-00-00_00-00-00 ";
+    for (int i = 0; pat[i]; i++) if (pat[i] == '0' ? (n[i] < '0' || n[i] > '9') : n[i] != pat[i]) return false;
+    return n[sizeof pat - 1] != 0;
+}
+static void pruneBackups(const char *keep) {  // keep the newest KEEP_BACKUPS, and always the one just made (the clock may be wrong)
     DIR *d = opendir(BACKUP_ROOT); if (!d) return;
     char *names[512]; int n = 0; struct dirent *de;
-    while ((de = readdir(d)) && n < 512) if (de->d_name[0] != '.') names[n++] = strdup(de->d_name);
+    while ((de = readdir(d)) && n < 512) if (isBackupName(de->d_name)) names[n++] = strdup(de->d_name);
     closedir(d);
     qsort(names, n, sizeof *names, cmpStr);
+    int extra = n - KEEP_BACKUPS;
     for (int i = 0; i < n; i++) {
-        if (i < n - KEEP_BACKUPS) { char p[700]; snprintf(p, sizeof p, "%s/%s", BACKUP_ROOT, names[i]); removeTree(p); }
+        char p[700]; snprintf(p, sizeof p, "%s/%s", BACKUP_ROOT, names[i]);
+        if (extra > 0 && strcmp(p, keep)) { removeTree(p); extra--; }
         free(names[i]);
     }
 }
+// Writes a copy to the SD card and checks it. A copy that could not be completed is removed again, and older ones are kept.
 static bool backupArchive(const u8 *ar, size_t len, const char *tag, char *outDir, size_t outLen) {
     Entry *e; int n = archiveParse(ar, len, &e); if (n < 0) return false;
     char ts[40]; localStamp(ts, sizeof ts);
     snprintf(outDir, outLen, "%s/%s %s %s", BACKUP_ROOT, ts, g_users[g_user].safe, tag);
-    bool ok = true;
-    for (int i = 0; i < n; i++) {
+    struct stat st; bool existed = stat(outDir, &st) == 0, ok = true;
+    for (int i = 0; i < n && ok; i++) {
         char p[900]; snprintf(p, sizeof p, "%s/%s", outDir, e[i].name);
         if (!writeFile(p, e[i].data, e[i].size)) ok = false;
         else { Buf chk = {0}; if (!readFile(p, &chk) || chk.len != e[i].size || memcmp(chk.p, e[i].data, chk.len)) ok = false; bufFree(&chk); }
     }
     free(e);
-    pruneBackups();
+    if (ok) pruneBackups(outDir); else if (!existed) removeTree(outDir);
     return ok;
 }
 
@@ -483,6 +540,7 @@ static int connectTo(struct in_addr a, int ms) {
 }
 static bool requestTo(struct in_addr a, int connectMs, u32 cmd, const u8 *payload, size_t len, u32 *status, Buf *out) {
     int s = connectTo(a, connectMs); if (s < 0) return false;
+    if (cmd == CMD_HELLO) { struct timeval tv = { 12, 0 }; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); }   // answered at once, unless the PC is busy
     u32 hdr[3] = { MAGIC, cmd, (u32)len };
     bool ok = sendAll(s, (u8 *)hdr, 12) && (len == 0 || sendAll(s, payload, len));
     u32 rh[3];
@@ -560,7 +618,7 @@ static bool findPc(void) {
     if (!g_havePc && g_mask) {
         u32 net = ntohl(g_myIp & g_mask), hosts = ~ntohl(g_mask);
         if (hosts > 1 && hosts <= 255) {
-            overlay("SEARCHING", "No answer to the broadcast. Trying each address on your network...", false);
+            overlay("SEARCHING", "No answer to the broadcast. Trying each address on your network...", DLG_WAIT);
             for (u32 base = 1; base < hosts && !g_havePc; base += 16) {
                 int fds[16]; u32 ips[16]; int cnt = 0;
                 for (u32 h = base; h < base + 16 && h < hosts; h++) {
@@ -606,7 +664,7 @@ static void askPcIp(void) {
     swkbdClose(&kbd);
     if (R_FAILED(rc) || !out[0]) return;
     if (!inet_aton(out, &a)) { setStatus(true, "'%s' is not an IP address.", out); return; }
-    overlay("CONNECTING", "Asking the PC at that address...", false);
+    overlay("CONNECTING", "Asking the PC at that address...", DLG_WAIT);
     netInfo();
     if (helloAt(a, 4000)) { rememberPc(); setStatus(false, "Connected to the PC."); }
     else setStatus(true, "No answer from %s. Check that SilkSync is open on the PC and both are on the same network.", out);
@@ -635,17 +693,17 @@ static void confirmText(char *o, size_t n, const Slot *src, const char *sName, c
 
 static void doPush(void) {
     if (silksongRunning()) { setStatus(true, "Close Silksong on the Switch first (Home, then X), so the save is complete."); return; }
-    overlay("SENDING", "Reading the Switch save...", false);
+    overlay("SENDING", "Reading the Switch save...", DLG_WAIT);
     Buf ar = {0};
     bool ok = R_SUCCEEDED(mountSave()) && packSave(&ar);
     unmountSave();
     if (!ok) { setStatus(true, "Could not read the Switch save."); bufFree(&ar); return; }
     char dir[600];
-    backupArchive(ar.p, ar.len, "sent to PC", dir, sizeof dir);   // a copy of exactly what was sent
-    overlay("SENDING", "Sending to the PC and applying it there. This can take about 20 seconds while Steam updates achievements...", false);
+    bool copied = backupArchive(ar.p, ar.len, "sent to PC", dir, sizeof dir);   // a copy of exactly what was sent
+    overlay("SENDING", "Sending to the PC and applying it there. This can take about 20 seconds while Steam updates achievements...", DLG_WAIT);
     Buf r = {0}; u32 st = 1;
     if (!request(CMD_PUSH, ar.p, ar.len, &st, &r)) setStatus(true, "Lost the connection to the PC. Check the SilkSync window on the PC.");
-    else setStatus(st != 0, "%s%s", st == 0 ? "" : "The PC refused: ", (char *)r.p);
+    else setStatus(st != 0, "%s%s%s", st == 0 ? "" : "The PC refused: ", (char *)r.p, copied ? "" : "\nNo copy was kept on the SD card. It may be full.");
     bufFree(&ar); bufFree(&r);
 }
 
@@ -654,7 +712,8 @@ static int writeEntries(Entry *e, int n, char *msg, size_t msgLen, int *failed) 
     for (int i = 0; i < n; i++) {
         char path[300];
         if (!strcmp(e[i].name, "__message__")) { snprintf(msg, msgLen, "%.*s", (int)(e[i].size < msgLen - 1 ? e[i].size : msgLen - 1), (const char *)e[i].data); continue; }
-        if (!strcmp(e[i].name, "__delete__")) {
+        if (!strcmp(e[i].name, "__delete__")) {   // comes after the files
+            if (*failed) continue;
             char *list = strndup((const char *)e[i].data, e[i].size), *sp = NULL;
             for (char *ln = strtok_r(list, "\n", &sp); ln; ln = strtok_r(NULL, "\n", &sp)) {
                 if (strstr(ln, "..") || ln[0] == '/') continue;
@@ -668,6 +727,20 @@ static int writeEntries(Entry *e, int n, char *msg, size_t msgLen, int *failed) 
         if (ok) written++; else (*failed)++;
     }
     return written;
+}
+// Undoes a failed import: removes the files the original save did not have, then writes the original ones back.
+static int putBack(Entry *e, int n, const Buf *ar) {
+    Entry *orig; int on = archiveParse(ar->p, ar->len, &orig), bad = 0; char dummy[8];
+    if (on < 0) return 1;
+    for (int i = 0; i < n; i++) {
+        if (!strncmp(e[i].name, "__", 2)) continue;
+        bool had = false; for (int j = 0; j < on && !had; j++) had = !strcmp(orig[j].name, e[i].name);
+        if (had) continue;
+        char p[300]; snprintf(p, sizeof p, "save:/%s", e[i].name); remove(p);
+        char *dir = strrchr(p, '/'); if (dir > p + 5) { *dir = 0; rmdir(p); }   // its folder too, if that is empty now
+    }
+    fsdevCommitDevice("save");
+    writeEntries(orig, on, dummy, sizeof dummy, &bad); free(orig); return bad;
 }
 
 // Builds what to apply from a backup folder on the SD card: its slots and their restore points replace the
@@ -701,7 +774,7 @@ typedef enum { SRC_PC, SRC_PC_BACKUP, SRC_SD_BACKUP } Source;
 // Replaces this Switch's save: from the PC's save, a PC backup (id), or an SD backup folder (path).
 static void receive(Source src, const char *ref, const char *when) {
     if (silksongRunning()) { setStatus(true, "Close Silksong on the Switch first (Home, then X), then try again."); return; }
-    overlay("RECEIVING", "Backing up the Switch save to the SD card...", false);
+    overlay("RECEIVING", "Backing up the Switch save to the SD card...", DLG_WAIT);
     Buf ar = {0}, r = {0}, snap = {0};
     Entry *e = NULL; int n = -1;
     char dir[600] = "";
@@ -713,7 +786,7 @@ static void receive(Source src, const char *ref, const char *when) {
     if (src == SRC_SD_BACKUP) {
         if (!buildFromSdBackup(&snap, &ar, when, &r)) { setStatus(true, "That backup has no save slots. Nothing was changed."); goto done; }
     } else {
-        overlay("RECEIVING", src == SRC_PC ? "Asking the PC for its save..." : "Asking the PC for that backup...", false);
+        overlay("RECEIVING", src == SRC_PC ? "Asking the PC for its save..." : "Asking the PC for that backup...", DLG_WAIT);
         u32 st = 1; bool ok;
         if (src == SRC_PC) ok = request(CMD_PULL, ar.p, ar.len, &st, &r);
         else {
@@ -725,12 +798,13 @@ static void receive(Source src, const char *ref, const char *when) {
     }
     n = archiveParse(r.p, r.len, &e);
     if (n <= 0) { setStatus(true, "Got something unreadable. Nothing was changed."); goto done; }
-    overlay("RECEIVING", "Writing the save and checking every file...", false);
-    char msg[700] = ""; int failed;
+    overlay("RECEIVING", "Writing the save and checking every file...", DLG_WAIT);
+    char msg[1200] = ""; int failed;
+    appletLockExit();   // closing the app now waits until the save is complete
     int written = writeEntries(e, n, msg, sizeof msg, &failed);
-    if (failed) {  // put the original files back
-        Entry *orig; int on = archiveParse(ar.p, ar.len, &orig), f2 = 0; char dummy[8];
-        if (on >= 0) { if (on > 0) writeEntries(orig, on, dummy, sizeof dummy, &f2); free(orig); }
+    int f2 = failed ? putBack(e, n, &ar) : 0;
+    appletUnlockExit();
+    if (failed) {
         setStatus(true, "%d file(s) could not be written, so the original save was put back%s. Backup: %s",
                   failed, f2 ? " (only partly!)" : "", dir + 5);
     } else setStatus(false, "Done: %d files written and checked.\n%s", written, msg);
@@ -752,7 +826,7 @@ static Snap *addSnap(void) {
 static int sdBackupFolders(char names[][256], int max) {
     DIR *d = opendir(BACKUP_ROOT); if (!d) return 0;
     int n = 0; struct dirent *de;
-    while ((de = readdir(d)) && n < max) if (de->d_name[0] != '.') snprintf(names[n++], 256, "%s", de->d_name);
+    while ((de = readdir(d)) && n < max) if (isBackupName(de->d_name)) snprintf(names[n++], 256, "%s", de->d_name);
     closedir(d); return n;
 }
 static bool g_pcListOk = false;
@@ -760,20 +834,20 @@ static void loadSnaps(void) {
     g_snapCount = 0;
     static char names[256][256]; int n = sdBackupFolders(names, 256);
     for (int i = 0; i < n; i++) {   // "YYYY-MM-DD_HH-MM-SS <nick> <what>"
-        const char *nm = names[i]; if (strlen(nm) < 21 || nm[10] != '_') continue;
+        const char *nm = names[i];
         Snap *s = addSnap(); s->onPc = false; s->pcSave = false;
         snprintf(s->id, sizeof s->id, "%s/%s", BACKUP_ROOT, nm);
         snprintf(s->when, sizeof s->when, "%.10s %.2s:%.2s", nm, nm + 11, nm + 14);
-        const char *tag = nm + 20, *what = tag;   // "<nick> <what>"
+        const char *tag = nm + 20, *what = tag; int nl = (int)strcspn(tag, " ");   // "<nick> <what>" (a nick can have spaces)
         static const char *const kinds[][2] = { { "before PC import", "Taken just before the PC's save replaced it" },
                                                 { "sent to PC", "The save that was sent to the PC" },
                                                 { "before restoring a backup", "Taken just before a backup was restored" } };
         for (int k = 0; k < 3; k++) {
             size_t tl = strlen(tag), kl = strlen(kinds[k][0]);
-            if (tl >= kl && !strcmp(tag + tl - kl, kinds[k][0])) { what = kinds[k][1]; break; }
+            if (tl >= kl && !strcmp(tag + tl - kl, kinds[k][0])) { what = kinds[k][1]; nl = (int)(tl - kl) - 1; break; }
         }
         snprintf(s->label, sizeof s->label, "%s", what);
-        if (g_userCount > 1) { int nl = (int)strcspn(tag, " "); snprintf(s->who, sizeof s->who, "%.*s", nl < 39 ? nl : 39, tag); }
+        if (g_userCount > 1 && nl > 0) { snprintf(s->who, sizeof s->who, "%.*s", nl < 39 ? nl : 39, tag); }
         bool any = false;
         for (int k = 1; k <= 4; k++) {
             char p[600]; snprintf(p, sizeof p, "%s/user%d.dat", s->id, k);
@@ -810,6 +884,19 @@ static void loadSnaps(void) {
     qsort(g_snaps, g_snapCount, sizeof(Snap), cmpSnap);
 }
 
+// The slot of a backup that its row shows: the first one that differs from the saves now, so that "Same as ..." is
+// only said when every slot is the same. Otherwise the first slot.
+static int snapSlot(const Snap *s) {
+    int first = 0;
+    for (int k = 1; k <= 4; k++) {
+        if (!s->slots[k].have) continue;
+        if (!first) first = k;
+        bool sw = g_sw[k].have, pc = g_havePc && g_pcSlots[k].have;
+        if ((!sw && !pc) || (sw && !sameSave(&s->slots[k], &g_sw[k])) || (pc && !sameSave(&s->slots[k], &g_pcSlots[k]))) return k;
+    }
+    return first;
+}
+
 #define ROWS 6
 static void drawBackups(int sel, int top) {
     gfxBegin();
@@ -834,19 +921,23 @@ static void drawBackups(int sel, int top) {
         fillRound(x + 20, y + 21, cw + 24, 28, 14, s->pcSave ? C_CRIMSON : COL(90, 80, 70, 255));
         drawText(F_SMALL, x + 32, y + 22, C_BONE, chip);
         // when + where, and what this copy is
-        int sl = 1; while (sl < 4 && !s->slots[sl].have) sl++;
+        int sl = snapSlot(s);
         Slot *b = &s->slots[sl];
         char head[140]; snprintf(head, sizeof head, "%s%s%s%s%s", s->when, b->area[0] ? "  \xC2\xB7  " : "", b->area, s->who[0] ? "  \xC2\xB7  " : "", s->who);
         drawText(F_BOLD, x + 190, y + 8, C_BONE, head);
         int statW = drawStats(x + 190, y + 40, b, true);
         // progress, and how it compares with the saves now
-        int more = 0; for (int k = sl + 1; k <= 4; k++) more += s->slots[k].have;
+        char rest[40] = ""; int rl = 0, more = 0;
+        for (int k = 1; k <= 4; k++) if (k != sl && s->slots[k].have) rl += snprintf(rest + rl, sizeof rest - rl, "%s%d", more++ ? ", " : "", k);
         char pt[32]; fmtPlay(b->hours, pt, sizeof pt);
-        char sum[96]; snprintf(sum, sizeof sum, "Slot %d:  %.0f%%  \xC2\xB7  %s%s", sl, b->pct, pt, more ? "  (+ more slots)" : "");
+        char sum[96]; int l0 = snprintf(sum, sizeof sum, "Slot %d:  %.0f%%  \xC2\xB7  %s", sl, b->pct, pt);
+        if (more) snprintf(sum + l0, sizeof sum - l0, "  (+ slot%s %s)", more > 1 ? "s" : "", rest);
+        if (more && 190 + textWidth(F_BOLD, head) + 24 + textWidth(F_BODY, sum) > w - 24) snprintf(sum + l0, sizeof sum - l0, "  (+%d)", more);   // long name
         drawText(F_BODY, x + w - 24 - textWidth(F_BODY, sum), y + 6, C_BONE, sum);
         char cmp[160]; bool newer;
         const Slot *csw = g_sw[sl].have ? &g_sw[sl] : NULL, *cpc = g_havePc && g_pcSlots[sl].have ? &g_pcSlots[sl] : NULL;
         compareText(b, csw, cpc, cmp, sizeof cmp, &newer, false);
+        if (!cmp[0]) snprintf(cmp, sizeof cmp, "Slot %d is empty now", sl);
         if (190 + statW + 40 + textWidth(F_SMALL, cmp) > w - 24) compareText(b, csw, cpc, cmp, sizeof cmp, &newer, true);
         drawText(F_SMALL, x + w - 24 - textWidth(F_SMALL, cmp), y + 40, newer ? COL(150, 225, 160, 255) : C_DIM, cmp);
     }
@@ -860,17 +951,17 @@ static void drawBackups(int sel, int top) {
 
 static void clearSdBackups(void) {
     static char names[256][256]; int n = sdBackupFolders(names, 256);
-    if (n == 0) { overlay("NOTHING TO DELETE", "There are no backups on this Switch.\n\nPress A to continue.", false); waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus); return; }
+    if (n == 0) { overlay("NOTHING TO DELETE", "There are no backups on this Switch.", DLG_OK); waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus); return; }
     char body[400];
     snprintf(body, sizeof body, "This permanently deletes all %d backup folder(s) in sd:/switch/SilkSync/backups, including the copies made before each sync. "
              "There is no recycle bin on the Switch, so this can't be undone.\nThe PC's backups are not touched.", n);
-    overlay("DELETE ALL SWITCH BACKUPS?", body, true);
-    if (!(waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus) & HidNpadButton_A)) return;
-    overlay("DELETING", "Deleting the Switch backups...", false);
+    overlay("DELETE ALL SWITCH BACKUPS?", body, DLG_CONFIRM);
+    if (!confirmed()) return;
+    overlay("DELETING", "Deleting the Switch backups...", DLG_WAIT);
     for (int i = 0; i < n; i++) { char p[600]; snprintf(p, sizeof p, "%s/%.255s", BACKUP_ROOT, names[i]); removeTree(p); }
     int left = sdBackupFolders(names, 256);
-    snprintf(body, sizeof body, left ? "%d backup folder(s) could not be deleted." : "Deleted %d Switch backup folder(s).\n\nPress A to continue.", left ? left : n);
-    overlay(left ? "SOME BACKUPS ARE LEFT" : "BACKUPS DELETED", body, false);
+    snprintf(body, sizeof body, left ? "%d backup folder(s) could not be deleted." : "Deleted %d Switch backup folder(s).", left ? left : n);
+    overlay(left ? "SOME BACKUPS ARE LEFT" : "BACKUPS DELETED", body, DLG_OK);
     waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus);
 }
 
@@ -879,18 +970,18 @@ static bool restoreSnap(const Snap *s, bool toSwitch) {
     if (!toSwitch || s->onPc) {
         if (!g_havePc || !refreshPc()) { setStatus(true, "The PC is not answering. Open SilkSync on the PC, then try again."); return true; }
     }
-    char body[900]; confirmText(body, sizeof body, s->slots, "backup", toSwitch ? g_sw : g_pcSlots, toSwitch ? "Switch" : "PC");
-    overlay(toSwitch ? "PUT THIS BACKUP ON THE SWITCH?" : "PUT THIS BACKUP ON THE PC?", body, true);
-    if (!(waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus) & HidNpadButton_A)) return false;
+    char body[1400]; confirmText(body, sizeof body, s->slots, "backup", toSwitch ? g_sw : g_pcSlots, toSwitch ? "Switch" : "PC");
+    overlay(toSwitch ? "PUT THIS BACKUP ON THE SWITCH?" : "PUT THIS BACKUP ON THE PC?", body, DLG_CONFIRM);
+    if (!confirmed()) return false;
     if (toSwitch) { receive(s->onPc ? SRC_PC_BACKUP : SRC_SD_BACKUP, s->id, s->when); return true; }
     Buf r = {0}; u32 st = 1; bool ok;
     if (s->onPc) {
-        overlay("RESTORING", "Asking the PC to restore that backup...", false);
+        overlay("RESTORING", "Asking the PC to restore that backup...", DLG_WAIT);
         ok = request(CMD_RESTORE_PC, (const u8 *)s->id, strlen(s->id), &st, &r);
     } else {
-        overlay("RESTORING", "Sending the backup to the PC. Steam may take a few seconds...", false);
+        overlay("RESTORING", "Sending the backup to the PC. Steam may take a few seconds...", DLG_WAIT);
         Buf ar = {0};
-        if (!packFolder(s->id, &ar)) { setStatus(true, "Could not read that backup."); return true; }
+        if (!packFolder(s->id, &ar)) { setStatus(true, "Could not read that backup."); bufFree(&ar); return true; }
         ok = request(CMD_PUSH, ar.p, ar.len, &st, &r); bufFree(&ar);
     }
     if (!ok) setStatus(true, "Lost the connection to the PC. Check the SilkSync window on the PC.");
@@ -900,7 +991,7 @@ static bool restoreSnap(const Snap *s, bool toSwitch) {
 }
 
 static void backupsScreen(void) {
-    overlay("BACKUPS", "Reading the backups...", false);
+    overlay("BACKUPS", "Reading the backups...", DLG_WAIT);
     loadSnaps();
     int sel = 0, top = 0;
     while (appletMainLoop()) {
@@ -909,11 +1000,13 @@ static void backupsScreen(void) {
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         drawBackups(sel, top); gfxPresent();
         u64 k = waitButtons(HidNpadButton_AnyUp | HidNpadButton_AnyDown | HidNpadButton_A | HidNpadButton_Y | HidNpadButton_X |
-                            HidNpadButton_B | HidNpadButton_Plus | HidNpadButton_L);
+                            HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_B | HidNpadButton_Plus | HidNpadButton_L);
         if (k & (HidNpadButton_B | HidNpadButton_Plus | HidNpadButton_L)) break;
         if ((k & HidNpadButton_AnyUp) && sel > 0) sel--;
         if ((k & HidNpadButton_AnyDown) && sel < g_snapCount - 1) sel++;
-        if (k & HidNpadButton_X) { clearSdBackups(); overlay("BACKUPS", "Reading the backups...", false); loadSnaps(); }
+        if (k & HidNpadButton_AnyLeft) sel = sel > ROWS ? sel - ROWS : 0;   // a page at a time
+        if ((k & HidNpadButton_AnyRight) && g_snapCount) sel = sel + ROWS < g_snapCount ? sel + ROWS : g_snapCount - 1;
+        if (k & HidNpadButton_X) { clearSdBackups(); overlay("BACKUPS", "Reading the backups...", DLG_WAIT); loadSnaps(); }
         if ((k & (HidNpadButton_A | HidNpadButton_Y)) && g_snapCount) {
             if (restoreSnap(&g_snaps[sel], k & HidNpadButton_A)) break;
         }
@@ -945,7 +1038,7 @@ int main(int argc, char **argv) {
         setStatus(true, "No Silksong save found on this console. Play Silksong once, then open SilkSync again.");
     } else {
         readSwitchSummary();
-        overlay("SEARCHING", "Looking for SilkSync on the PC...", false);
+        overlay("SEARCHING", "Looking for SilkSync on the PC...", DLG_WAIT);
         if (!findPc()) setStatus(true, g_myIp ? "PC not found. Open SilkSync on the PC, then press X. Or press \xE2\x88\x92 to type its address."
                                                 : "This Switch is not connected to Wi-Fi.");
     }
@@ -959,30 +1052,31 @@ int main(int argc, char **argv) {
         if ((k & HidNpadButton_R) && g_userCount > 1) { g_user = (g_user + 1) % g_userCount; readSwitchSummary(); }
         if (k & HidNpadButton_L) { backupsScreen(); if (g_havePc) helloAt(g_pc, 3000); }
         if (k & HidNpadButton_X) {
-            overlay("SEARCHING", "Looking for SilkSync on the PC...", false);
+            overlay("SEARCHING", "Looking for SilkSync on the PC...", DLG_WAIT);
             readSwitchSummary();
             if (!refreshPc()) setStatus(true, "PC not found. Open SilkSync on the PC, then press X. Or press \xE2\x88\x92 to type its address.");
         }
         if (k & HidNpadButton_Minus) askPcIp();
         if (k & (HidNpadButton_A | HidNpadButton_Y)) {
             bool push = k & HidNpadButton_A;
-            if (!g_havePc) setStatus(true, "No PC connected. Open SilkSync on the PC, then press X.");
-            else if (!refreshPc()) setStatus(true, "The PC stopped answering. Press X to search again.");
+            overlay(g_havePc ? "CHECKING" : "SEARCHING", g_havePc ? "Asking the PC for its current save..." : "Looking for SilkSync on the PC...", DLG_WAIT);
+            if (!refreshPc()) setStatus(true, "PC not found. Open SilkSync on the PC, then press X. Or press \xE2\x88\x92 to type its address.");
             else if (push && !g_swRead) setStatus(true, "Could not read the Switch save.");
             else {
                 bool any = false; for (int s = 1; s <= 4; s++) any |= (push ? g_sw : g_pcSlots)[s].have;
                 if (!any) setStatus(true, push ? "The Switch has no save slots to send." : "The PC has no save slots to send.");
                 else {
-                    char body[900];
+                    char body[1400];
                     confirmText(body, sizeof body, push ? g_sw : g_pcSlots, push ? "Switch" : "PC", push ? g_pcSlots : g_sw, push ? "PC" : "Switch");
-                    overlay(push ? "REPLACE THE PC SAVE?" : "REPLACE THE SWITCH SAVE?", body, true);
-                    if (waitButtons(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus) & HidNpadButton_A) {
+                    overlay(push ? "REPLACE THE PC SAVE?" : "REPLACE THE SWITCH SAVE?", body, DLG_CONFIRM);
+                    if (confirmed()) {
                         if (push) doPush(); else doPull();
                         if (g_havePc) helloAt(g_pc, 3000);
                     }
                 }
             }
         }
+        showLongStatus();
         drawScreen(); gfxPresent();
     }
     nifmExit(); socketExit(); pminfoExit(); pmdmntExit(); accountExit();

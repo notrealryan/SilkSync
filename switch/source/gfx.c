@@ -209,10 +209,12 @@ void drawButton(int x, int y, const char *letter, const char *label, int *outW) 
 }
 // The footer: a darker strip along the bottom with the button hints spaced evenly and centred.
 void drawHintBar(const char *const *letters, const char *const *labels, int n) {
-    const int top = 646, gap = 48;
+    const int top = 646; int gap = 48, words = 0;
     fillRect(0, top, SCR_W, SCR_H - top, COL(8, 3, 5, 150));
     fillRect(0, top, SCR_W, 1, COL(196, 40, 58, 110));
-    int total = gap * (n - 1); for (int i = 0; i < n; i++) total += buttonWidth(labels[i]);
+    for (int i = 0; i < n; i++) words += buttonWidth(labels[i]);
+    if (n > 1 && words + gap * (n - 1) > SCR_W - 112) gap = (SCR_W - 112 - words) / (n - 1);   // many buttons: closer together
+    int total = words + gap * (n - 1);
     int x = (SCR_W - total) / 2, y = top + (SCR_H - top) / 2 - fontLine(F_BODY) / 2;
     for (int i = 0; i < n; i++) { drawButton(x, y, letters[i], labels[i], NULL); x += buttonWidth(labels[i]) + gap; }
 }
