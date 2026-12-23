@@ -120,6 +120,8 @@ Changing achievements on your Steam account this way is **at your own risk**.
 - **"Close Silksong first"** — the save is only complete once the game is closed.
 - **Achievements skipped** — Steam must be running and signed in to the account that owns the game.
 - Something went wrong? Your previous save is in the backups (see above). The PC log is `silksync.log` next to `SilkSync.exe`.
+- **Linux: SilkSync does not start**: run it from a terminal. If the error mentions `libICE` or `libSM`, install them. Most desktops already have both:
+  `sudo apt install libice6 libsm6` (Ubuntu, Debian), `sudo dnf install libICE libSM` (Fedora) or `sudo pacman -S libice libsm` (Arch).
 - **Linux: "PC not found"**: open port 47810 in the firewall (see Install).
 - **Linux: wrong save folder**: SilkSync picks the newest save among native Steam, Flatpak Steam and Proton.
   To use another folder, start it with `SILKSYNC_PC_SAVE_DIR=/path/to/save/folder`.
