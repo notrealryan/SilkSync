@@ -138,6 +138,37 @@ static class Convert2 {
     }
 }
 
+// The game version a save says it was written by. The game refuses a save whose RevisionBreak is from a newer version
+// ("update required"), so a save going to a Switch with an older game gets the stamp of the Switch's own saves.
+// Only "version" and "RevisionBreak" values change; everything else stays byte for byte (Latin-1 maps bytes 1:1).
+class Stamp {
+    static readonly Encoding Bytes = Encoding.GetEncoding(28591);
+    static readonly Regex Ver = new Regex("(?<=\"version\":\")[0-9.]+(?=\")"), Break = new Regex("(?<=\"RevisionBreak\":)[0-9]+"),
+        Data = new Regex("(?<=^\\{\"data\":\")[A-Za-z0-9+/=]*(?=\")");
+    public string Version; public int RevisionBreak;
+    public static Stamp Of(byte[] userDat) {
+        string s = Bytes.GetString(userDat); var v = Ver.Match(s); var b = Break.Match(s); int n;
+        return v.Success && b.Success && int.TryParse(b.Value, out n) ? new Stamp { Version = v.Value, RevisionBreak = n } : null;
+    }
+    // The stamp to send with, or null when the Switch can load the save as it is. Takes the newest of the Switch's slots that
+    // is older than the incoming save, because a slot synced earlier may already carry the PC's newer stamp.
+    public static Stamp ForSwitch(IEnumerable<byte[]> incoming, IEnumerable<byte[]> onSwitch) {
+        int newest = incoming.Select(Of).Where(x => x != null).Select(x => x.RevisionBreak).DefaultIfEmpty(0).Max();
+        Stamp best = null;
+        foreach (var x in onSwitch.Select(Of).Where(x => x != null && x.RevisionBreak < newest))
+            if (best == null || Convert2.CompareVersion(x.Version, best.Version) > 0) best = x;
+        return best;
+    }
+    string Lower(string s) {
+        s = Ver.Replace(s, m => Convert2.CompareVersion(m.Value, Version) > 0 ? Version : m.Value);
+        return Break.Replace(s, m => { int n; return int.TryParse(m.Value, out n) && n > RevisionBreak ? RevisionBreak.ToString(Convert2.Inv) : m.Value; });
+    }
+    // A Switch-format user*.dat or restore point (which holds a second copy of the save as base64).
+    public byte[] Apply(byte[] file) {
+        return Bytes.GetBytes(Data.Replace(Lower(Bytes.GetString(file)), m => Convert.ToBase64String(Bytes.GetBytes(Lower(Bytes.GetString(Convert.FromBase64String(m.Value)))))));
+    }
+}
+
 // Where a save is: the region of its respawn scene (areas.txt, shared with the Switch app), else the
 // save's currentArea code made readable ("BONE_FOREST" -> "Bone Forest").
 static class Areas {
@@ -439,6 +470,11 @@ static class Sync {
         foreach (var kv in src) {
             var m = RestoreFile.Match(kv.Key);
             if (UserFile.IsMatch(kv.Key) || (m.Success && slots.Contains(m.Groups[1].Value))) outFiles[kv.Key] = kv.Value;
+        }
+        var stamp = Stamp.ForSwitch(outFiles.Where(f => UserFile.IsMatch(f.Key)).Select(f => f.Value), sw.Where(f => UserFile.IsMatch(f.Key)).Select(f => f.Value));
+        if (stamp != null) {
+            foreach (var k in outFiles.Keys.ToList()) outFiles[k] = stamp.Apply(outFiles[k]);
+            msg.AppendFormat("The PC's game is newer, so the save was marked as v{0} for the Switch.\n", stamp.Version);
         }
         foreach (var s in slots) {
             foreach (var k in sw.Keys.Where(k => k.StartsWith("Restore_Points" + s + "/") && !outFiles.ContainsKey(k))) del.Add(k);
