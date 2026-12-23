@@ -24,7 +24,7 @@ USE
   Close Silksong on both sides first. Open SilkSync on the Switch (Homebrew Menu):
     A  Send the Switch save to the PC        Y  Get the PC save onto the Switch
     X  Refresh                                -  Type the PC's address
-    L  Backups                                +  Exit
+    L  Backups (left/right: page)              +  Exit
   If Steam asks about a cloud conflict after a sync, choose the LOCAL save.
 
 BACKUPS

@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("SilkSync")]
 [assembly: System.Reflection.AssemblyProduct("SilkSync")]
 [assembly: System.Reflection.AssemblyDescription("Hollow Knight: Silksong save sync between Switch and PC")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 static class Crypt {
     static readonly byte[] Key = Encoding.UTF8.GetBytes("UKu52ePUBwetZ9wNX88o54dnfKRu0T1l");
