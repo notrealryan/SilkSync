@@ -18,10 +18,16 @@ static class Art {
         fonts = new PrivateFontCollection();
         foreach (var f in Directory.GetFiles(dir, "*.ttf")) fonts.AddFontFile(f);
     }
-    public static FontFamily Fam(string name) {
+    public static FontFamily Fam(string name) { var style = FontStyle.Regular; return Fam(name, ref style); }
+    // libgdiplus (Linux) cannot draw or measure fonts from a PrivateFontCollection, so there the family is looked up
+    // by name through fontconfig, which build.sh points at assets/fonts only. fontconfig files "Noto Sans SemiBold"
+    // under "Noto Sans", so that one is asked for as bold (the nearest weight it has is SemiBold).
+    public static FontFamily Fam(string name, ref FontStyle style) {
         var f = fonts.Families.FirstOrDefault(x => x.Name == name);
-        if (f == null) throw new Exception("font not found in assets/fonts: " + name);
-        return f;
+        if (f != null) try { f.GetCellAscent(style); return f; } catch (ArgumentException) { }
+        if (name.EndsWith(" SemiBold")) { name = name.Substring(0, name.Length - " SemiBold".Length); style |= FontStyle.Bold; }
+        try { var sys = new FontFamily(name); if (sys.Name == name) return sys; } catch (ArgumentException) { }
+        throw new Exception("font not found in assets/fonts: " + name);
     }
     public static readonly Color Bone = Color.FromArgb(237, 227, 209), Crimson = Color.FromArgb(196, 40, 58),
         Deep = Color.FromArgb(14, 7, 9), Wine = Color.FromArgb(74, 15, 26);
@@ -143,7 +149,7 @@ static class Art {
     // Font sheet: "SKFT", u16 lineHeight, u16 ascent, u16 count, u16 atlasW, u16 atlasH,
     // count x { u32 codepoint, u16 x, y, w, h, s16 offX, offY (from line top), advance }, atlas (8-bit alpha).
     public static byte[] FontSheet(string family, float px, FontStyle style, IEnumerable<int> cps) {
-        var fam = Fam(family); var font = new Font(fam, px, style, GraphicsUnit.Pixel);
+        var fam = Fam(family, ref style); var font = new Font(fam, px, style, GraphicsUnit.Pixel);
         int ascent = (int)Math.Round(px * fam.GetCellAscent(style) / fam.GetEmHeight(style));
         int line = (int)Math.Ceiling(px * fam.GetLineSpacing(style) / fam.GetEmHeight(style));
         var glyphs = new List<Tuple<int, Bitmap, int, int, int>>();  // cp, crop, offX, offY, adv
@@ -274,21 +280,21 @@ static class Art {
     static int Main(string[] args) {
         // the repository folder: given, or the parent of the folder this tool is in (art/)
         string root = Path.GetFullPath(args.Length > 0 ? args[0] : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
-        LoadFonts(Path.Combine(root, @"assets\fonts"));
-        string romfs = Path.Combine(root, @"switch\romfs"); Directory.CreateDirectory(romfs);
+        LoadFonts(Path.Combine(root, "assets", "fonts"));
+        string romfs = Path.Combine(root, "switch", "romfs"); Directory.CreateDirectory(romfs);
         // Switch nro icon (256 JPEG, full square)
         using (var b = LogoBitmap(256, 2)) {
             var enc = ImageCodecInfo.GetImageEncoders().First(e => e.MimeType == "image/jpeg");
             var ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 95L);
-            b.Save(Path.Combine(root, @"switch\icon.jpg"), enc, ep);
+            b.Save(Path.Combine(root, "switch", "icon.jpg"), enc, ep);
         }
         using (var b = LogoBitmap(112, 1)) File.WriteAllBytes(Path.Combine(romfs, "logo112.rgba"), Rgba(b));
-        using (var b = Background(1280, 720)) { File.WriteAllBytes(Path.Combine(romfs, "bg.rgba"), Rgba(b)); b.Save(Path.Combine(root, @"art\preview_bg.png"), ImageFormat.Png); }
+        using (var b = Background(1280, 720)) { File.WriteAllBytes(Path.Combine(romfs, "bg.rgba"), Rgba(b)); b.Save(Path.Combine(root, "art", "preview_bg.png"), ImageFormat.Png); }
         // PC icon + logo
-        File.WriteAllBytes(Path.Combine(root, @"pc\SilkSync.ico"), Ico(new[] { 16, 24, 32, 48, 64, 128, 256 }));
-        using (var b = LogoBitmap(256, 1)) b.Save(Path.Combine(root, @"pc\logo.png"), ImageFormat.Png);
-        using (var b = Background(620, 700)) b.Save(Path.Combine(root, @"pc\bg.png"), ImageFormat.Png);
-        using (var b = LogoBitmap(256, 2)) b.Save(Path.Combine(root, @"art\preview_icon.png"), ImageFormat.Png);
+        File.WriteAllBytes(Path.Combine(root, "pc", "SilkSync.ico"), Ico(new[] { 16, 24, 32, 48, 64, 128, 256 }));
+        using (var b = LogoBitmap(256, 1)) b.Save(Path.Combine(root, "pc", "logo.png"), ImageFormat.Png);
+        using (var b = Background(620, 700)) b.Save(Path.Combine(root, "pc", "bg.png"), ImageFormat.Png);
+        using (var b = LogoBitmap(256, 2)) b.Save(Path.Combine(root, "art", "preview_icon.png"), ImageFormat.Png);
         // stat icons: Switch (24 px raw RGBA), PC (32 px PNG, drawn at 16-18 px), and a large preview
         var kinds = new[] { "mask", "rosary", "shard" };
         using (var prev = new Bitmap(3 * 140, 240, PixelFormat.Format32bppArgb)) {
@@ -296,13 +302,13 @@ static class Art {
                 g.Clear(Color.FromArgb(28, 10, 14));
                 for (int i = 0; i < kinds.Length; i++) {
                     using (var b = StatIcon(kinds[i], 24)) File.WriteAllBytes(Path.Combine(romfs, "ico_" + kinds[i] + ".rgba"), Rgba(b));
-                    using (var b = StatIcon(kinds[i], 32)) b.Save(Path.Combine(root, @"pc\ico_" + kinds[i] + ".png"), ImageFormat.Png);
+                    using (var b = StatIcon(kinds[i], 32)) b.Save(Path.Combine(root, "pc", "ico_" + kinds[i] + ".png"), ImageFormat.Png);
                     using (var b = StatIcon(kinds[i], 120)) g.DrawImage(b, 10 + i * 140, 10);
                     g.InterpolationMode = InterpolationMode.NearestNeighbor; g.PixelOffsetMode = PixelOffsetMode.Half;
                     using (var b = StatIcon(kinds[i], 24)) g.DrawImage(b, 46 + i * 140, 140, 96, 96);   // the Switch size, 4x
                 }
             }
-            prev.Save(Path.Combine(root, @"art\preview_icons.png"), ImageFormat.Png);
+            prev.Save(Path.Combine(root, "art", "preview_icons.png"), ImageFormat.Png);
         }
         // fonts for the Switch UI
         var ascii = Enumerable.Range(32, 95).ToList();

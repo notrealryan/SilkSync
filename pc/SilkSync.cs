@@ -7,12 +7,17 @@
 //   SilkSync.exe --steam unlock A B   unlock achievements A B on Steam (child process)
 //   SilkSync.exe --test-push <dir> <pcDir>            apply an extracted Switch save to a PC folder (no Steam)
 //   SilkSync.exe --test-pull <dir> <pcDir> <outDir>   build what the Switch would receive (no Steam)
+//
+// The Linux build (SilkSync.Linux.csproj) defines LINUX and adds pc/linux/*.cs: an Avalonia window and tray
+// instead of WinForms, and the game's own libsteam_api.so instead of SAM.API.dll.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+#if !LINUX
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+#endif
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -22,8 +27,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+#if !LINUX
 using System.Windows.Forms;
 using Microsoft.Win32;
+#endif
 
 [assembly: System.Reflection.AssemblyTitle("SilkSync")]
 [assembly: System.Reflection.AssemblyProduct("SilkSync")]
@@ -188,15 +195,12 @@ static class Achievements {
     }
 }
 
-// Talks to Steam through Steam Achievement Manager's SAM.API.dll, in a child process so that
-// Steam stops showing "playing Silksong" as soon as it exits.
+// Talks to Steam through Steam Achievement Manager's SAM.API.dll (Linux: the game's libsteam_api.so), in a
+// child process so that Steam stops showing "playing Silksong" as soon as it exits.
 static class SteamAch {
     public const long AppId = 1030300;
-    public static string SteamPath() {
-        using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")) return k == null ? null : ((string)k.GetValue("SteamPath") ?? "").Replace('/', '\\');
-    }
     public static List<string> SchemaNames() {
-        var path = Path.Combine(SteamPath() ?? "", @"appcache\stats\UserGameStatsSchema_" + AppId + ".bin");
+        var path = Path.Combine(Platform.SteamPath() ?? "", "appcache", "stats", "UserGameStatsSchema_" + AppId + ".bin");
         var names = new List<string>();
         int i = 0; Kv.Walk(File.ReadAllBytes(path), ref i, "", (k, v) => { if (k.EndsWith("/name") && k.Contains("/bits/") && v is string) names.Add((string)v); });
         return names;
@@ -204,6 +208,10 @@ static class SteamAch {
     public static int Run(string[] args) {  // child process
         try {
             var names = SchemaNames();
+#if LINUX
+            var client = SteamLinux.Open(AppId); int result;
+            if (!client.RequestStats(names, out result)) { Console.WriteLine("ERROR Steam did not return your achievements (result " + result + ")"); return 2; }
+#else
             var client = new SAM.API.Client();
             client.Initialize(AppId);
             var cb = client.CreateAndRegisterCallback<SAM.API.Callbacks.UserStatsReceived>();
@@ -212,6 +220,7 @@ static class SteamAch {
             client.SteamUserStats.RequestUserStats(client.SteamUser.GetSteamId());
             for (int t = 0; t < 150 && !got; t++) { client.RunCallbacks(false); Thread.Sleep(100); }
             if (!got || result != 1) { Console.WriteLine("ERROR Steam did not return your achievements (result " + result + ")"); return 2; }
+#endif
             var unlocked = new HashSet<string>();
             foreach (var n in names) { bool a; if (client.SteamUserStats.GetAchievement(n, out a) && a) unlocked.Add(n); }
             if (args.Length > 1 && args[1] == "unlock") {
@@ -227,8 +236,8 @@ static class SteamAch {
     }
     public static bool Call(IEnumerable<string> args, out HashSet<string> have, out List<string> fresh, out string error) {
         have = new HashSet<string>(); fresh = new List<string>(); error = null;
-        if (Process.GetProcessesByName("steam").Length == 0) { error = "Steam is not running"; return false; }
-        var psi = new ProcessStartInfo(Application.ExecutablePath, "--steam " + string.Join(" ", args)) {
+        if (!Platform.SteamRunning()) { error = "Steam is not running"; return false; }
+        var psi = new ProcessStartInfo(Platform.ExePath, "--steam " + string.Join(" ", args)) {
             UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true, WorkingDirectory = Sync.AppDir };
         using (var p = Process.Start(psi)) {
             var read = p.StandardOutput.ReadToEndAsync();
@@ -294,8 +303,9 @@ class SlotInfo { public int Slot; public Convert2.Info Info; public DateTime Sav
 
 static class Sync {
     public static readonly Regex UserFile = new Regex("^user([1-4])\\.dat$"), RestoreFile = new Regex("^Restore_Points([1-4])/[^/]+\\.dat$");
-    public static readonly string AppDir = Path.GetDirectoryName(Application.ExecutablePath);
-    // Where backups and the log go: next to SilkSync.exe when that folder is writable, else %LOCALAPPDATA%\SilkSync.
+    public static readonly string AppDir = Path.GetDirectoryName(Platform.ExePath);
+    // Where backups and the log go: next to SilkSync.exe when that folder is writable, else %LOCALAPPDATA%\SilkSync
+    // (Linux: ~/.local/share/SilkSync).
     public static string Root = PickDataDir();
     static string PickDataDir() {
         try { var t = Path.Combine(AppDir, ".silksync-write-test"); File.WriteAllText(t, ""); File.Delete(t); return AppDir; }
@@ -313,21 +323,20 @@ static class Sync {
             foreach (var d in dirs.Take(Math.Max(0, dirs.Count - KeepBackups))) Directory.Delete(d, true);
         } catch { }
     }
+    // The save folder (<base>\<steam id>) whose user*.dat was written last, across every place the game may keep it.
     public static string FindPcSaveDir() {
-        var baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"AppData\LocalLow\Team Cherry\Hollow Knight Silksong");
-        if (!Directory.Exists(baseDir)) return null;
-        return Directory.GetDirectories(baseDir).Where(d => Regex.IsMatch(Path.GetFileName(d), "^[0-9]+$"))
+        return Platform.SaveOverride() ?? Platform.SaveBases().Where(b => Directory.Exists(b)).SelectMany(b => Directory.GetDirectories(b)).Where(d => Regex.IsMatch(Path.GetFileName(d), "^[0-9]+$"))
             .OrderByDescending(d => Directory.GetFiles(d, "user*.dat").Select(File.GetLastWriteTimeUtc).DefaultIfEmpty(DateTime.MinValue).Max()).FirstOrDefault();
     }
-    public static bool GameRunning() { return Process.GetProcessesByName("Hollow Knight Silksong").Length > 0; }
-    public static bool SteamRunning() { return Process.GetProcessesByName("steam").Length > 0; }
+    public static bool GameRunning() { return Platform.GameRunning(); }
+    public static bool SteamRunning() { return Platform.SteamRunning(); }
     static void CopyTree(string from, string to) {
         foreach (var f in Directory.GetFiles(from, "*", SearchOption.AllDirectories)) {
-            var t = Path.Combine(to, f.Substring(from.Length).TrimStart('\\')); Directory.CreateDirectory(Path.GetDirectoryName(t)); File.Copy(f, t, true);
+            var t = Path.Combine(to, f.Substring(from.Length).TrimStart('\\', '/')); Directory.CreateDirectory(Path.GetDirectoryName(t)); File.Copy(f, t, true);
         }
     }
     static void Save(Dictionary<string, byte[]> files, string dir) {
-        foreach (var f in files) { var p = Path.Combine(dir, f.Key.Replace('/', '\\')); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, f.Value); }
+        foreach (var f in files) { var p = Path.Combine(dir, f.Key.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, f.Value); }
     }
     static void WriteAtomic(string path, byte[] data) {  // never leaves a half-written save behind
         Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -385,8 +394,8 @@ static class Sync {
             if (Directory.Exists(rp)) foreach (var f in Directory.GetFiles(rp, "*.dat"))
                 if (!outFiles.ContainsKey("Restore_Points" + s + "/" + Path.GetFileName(f))) File.Delete(f);
         }
-        foreach (var kv in outFiles) WriteAtomic(Path.Combine(pcDir, kv.Key.Replace('/', '\\')), kv.Value);
-        foreach (var kv in outFiles) if (!File.ReadAllBytes(Path.Combine(pcDir, kv.Key.Replace('/', '\\'))).SequenceEqual(kv.Value)) throw new Exception("Write check failed for " + kv.Key + ". The backup is in " + bak);
+        foreach (var kv in outFiles) WriteAtomic(Path.Combine(pcDir, kv.Key.Replace('/', Path.DirectorySeparatorChar)), kv.Value);
+        foreach (var kv in outFiles) if (!File.ReadAllBytes(Path.Combine(pcDir, kv.Key.Replace('/', Path.DirectorySeparatorChar))).SequenceEqual(kv.Value)) throw new Exception("Write check failed for " + kv.Key + ". The backup is in " + bak);
         foreach (var s in slots) msg.Insert(0, string.Format("PC slot {0} is now {1}.\n", s, Convert2.Summary(sw["user" + s + ".dat"])));
         if (steam && sw.ContainsKey("shared.dat")) {
             var want = Achievements.FromSwitchShared(sw["shared.dat"]);
@@ -411,7 +420,7 @@ static class Sync {
         }
         foreach (var kv in src)
             if (!(UserFile.IsMatch(kv.Key) ? Convert2.SwitchSaveToPc(kv.Value) : Convert2.SwitchRestoreToPc(kv.Value))
-                    .SequenceEqual(File.ReadAllBytes(Path.Combine(pcDir, kv.Key.Replace('/', '\\')))))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(pcDir, kv.Key.Replace('/', Path.DirectorySeparatorChar)))))
                 throw new Exception("Conversion check failed for " + kv.Key);
         return src;
     }
@@ -518,7 +527,11 @@ static class Backups {
     public static int ClearToRecycleBin() {
         int n = 0;
         foreach (var d in Folders()) {
+#if LINUX
+            Platform.Trash(d);
+#else
             Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(d, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+#endif
             n++;
         }
         return n;
@@ -604,7 +617,8 @@ class Server {
     }
 }
 
-// ================================================================ window
+// ================================================================ window (Linux: pc/linux/*.cs)
+#if !LINUX
 static class Theme {
     public static readonly Color Bone = Color.FromArgb(237, 227, 209), Dim = Color.FromArgb(170, 160, 146), Crimson = Color.FromArgb(196, 40, 58),
         Panel = Color.FromArgb(205, 18, 7, 10), Deep = Color.FromArgb(14, 7, 9), Button = Color.FromArgb(44, 16, 22);
@@ -851,6 +865,20 @@ static class Startup {  // HKCU Run entry, toggled only by the checkbox in the w
     }
 }
 
+static class Platform {  // Linux: pc/linux/Platform.cs
+    public static string ExePath { get { return Application.ExecutablePath; } }
+    public static string SteamPath() {
+        using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")) return k == null ? null : ((string)k.GetValue("SteamPath") ?? "").Replace('/', '\\');
+    }
+    public static string SaveOverride() { return null; }
+    public static IEnumerable<string> SaveBases() {
+        return new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"AppData\LocalLow\Team Cherry\Hollow Knight Silksong") };
+    }
+    public static bool GameRunning() { return Process.GetProcessesByName("Hollow Knight Silksong").Length > 0; }
+    public static bool SteamRunning() { return Process.GetProcessesByName("steam").Length > 0; }
+}
+#endif
+
 static class Program {
     public static string LogPath { get { return Path.Combine(Sync.Root, "silksync.log"); } }
     static readonly object logLock = new object();
@@ -876,27 +904,32 @@ static class Program {
 
     [STAThread]
     static int Main(string[] args) {
+#if !LINUX
         AppDomain.CurrentDomain.AssemblyResolve += (o, e) => {
             if (!e.Name.StartsWith("SAM.API")) return null;
             var p = Path.Combine(Sync.AppDir, "SAM.API.dll");   // ships next to SilkSync.exe
             return File.Exists(p) ? System.Reflection.Assembly.LoadFrom(p) : null;
         };
+#endif
         if (args.Length > 0 && args[0] == "--steam") return SteamAch.Run(args);
         if (args.Length == 3 && args[0] == "--test-push") { Console.WriteLine(Sync.Push(Archive.ReadDir(args[1]), args[2], false, Console.WriteLine)); return 0; }
         if (args.Length == 1 && args[0] == "--test-backups") { foreach (var b in Backups.List()) Console.WriteLine(b.Id + " | " + b.When + " | " + b.Label + " | " + b.Summary); return 0; }
         if (args.Length == 3 && args[0] == "--test-restore-pc") { Console.WriteLine(Backups.RestoreToPc(args[1], Console.WriteLine, args[2])); return 0; }
         if (args.Length == 4 && args[0] == "--test-pull-backup") {
             foreach (var f in Sync.PullFrom(Archive.ReadDir(args[2]), Backups.Load(args[1]), null, false, Console.WriteLine, "Restored the PC backup from " + Backups.WhenOf(args[1]) + ".\n")) {
-                var p = Path.Combine(args[3], f.Key.Replace('/', '\\')); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, f.Value);
+                var p = Path.Combine(args[3], f.Key.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, f.Value);
             }
             return 0;
         }
         if (args.Length == 4 && args[0] == "--test-pull") {
             foreach (var f in Sync.Pull(Archive.ReadDir(args[1]), args[2], false, Console.WriteLine)) {
-                var p = Path.Combine(args[3], f.Key.Replace('/', '\\')); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, f.Value);
+                var p = Path.Combine(args[3], f.Key.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, f.Value);
             }
             return 0;
         }
+#if LINUX
+        return LinuxApp.Start(args);
+#else
         bool created;
         var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "SilkSyncShowWindow");
         using (var mutex = new Mutex(true, "SilkSyncTray", out created)) {
@@ -923,5 +956,6 @@ static class Program {
             Application.Run();
         }
         return 0;
+#endif
     }
 }

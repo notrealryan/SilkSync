@@ -1,0 +1,47 @@
+<!-- The Linux build of the SilkSync PC app: SilkSync.cs with LINUX defined, plus the Avalonia window in linux/.
+     Build everything with ../build.sh, which generates the art first (art/make_art.cs). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SilkSync</AssemblyName>
+    <RootNamespace />
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <!-- dotnet publish: one self-contained file, so users need no .NET install (works on the Steam Deck) -->
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="SilkSync.cs" />
+    <Compile Include="linux/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="11.3.24" />
+  </ItemGroup>
+
+  <!-- The same resources as build.ps1 embeds, under the same names. Fonts go in as Avalonia resources. -->
+  <ItemGroup>
+    <SilkSyncArt Include="logo.png;bg.png;ico_mask.png;ico_rosary.png;ico_shard.png" />
+    <EmbeddedResource Include="@(SilkSyncArt)" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../art/areas.txt" LogicalName="areas.txt" />
+    <AvaloniaResource Include="../assets/fonts/Cinzel.ttf;../assets/fonts/EBGaramond.ttf;../assets/fonts/NotoSans-Regular.ttf;../assets/fonts/NotoSans-SemiBold.ttf"
+                      Link="Assets/Fonts/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Target Name="SilkSyncCheckArt" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('%(SilkSyncArt.FullPath)')"
+           Text="Generated art is missing: pc/%(SilkSyncArt.Identity). Run ./build.sh from the repository folder. It runs art/make_art first, which needs libgdiplus." />
+  </Target>
+</Project>

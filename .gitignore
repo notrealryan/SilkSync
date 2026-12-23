@@ -16,6 +16,12 @@ switch/*.nro
 switch/*.nso
 switch/*.pfs0
 switch/*.lst
+# (made by build.sh)
+pc/bin/
+pc/obj/
+pc/publish/
+art/bin/
+art/obj/
 
 # --- generated art (made by art/make_art.exe from art/make_art.cs) ---
 switch/icon.jpg

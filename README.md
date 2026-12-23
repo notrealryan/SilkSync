@@ -30,11 +30,15 @@ Play on the Switch, press a button, keep playing on the PC (and back again). No 
 
 | Switch | PC |
 |---|---|
-| Custom firmware (e.g. Atmosphère) with the Homebrew Menu | Windows 10 or 11 |
+| Custom firmware (e.g. Atmosphère) with the Homebrew Menu | Windows 10 or 11, or 64-bit Linux |
 | Hollow Knight: Silksong, played at least once | Hollow Knight: Silksong on **Steam**, played at least once |
 | Connected to the same network as the PC | Steam running (for achievements) |
 
 Both devices must be on the **same local network**. A VPN on the PC can get in the way.
+
+On Linux, saves sync with both the native Linux version of the game and the Windows version under Proton.
+Achievements need the native version, because SilkSync uses the game's own `libsteam_api.so`.
+The tray icon needs a desktop with StatusNotifierItem support (KDE Plasma, or GNOME with the AppIndicator extension).
 
 ## Install
 
@@ -45,6 +49,26 @@ Both devices must be on the **same local network**. A VPN on the PC can get in t
    - When Windows asks, **allow SilkSync on your network** — it listens on port **47810** (TCP and UDP) for the Switch.
    - It lives in the system tray. Closing the window hides it; use the tray icon to open it or exit.
    - Optional: tick **Start with Windows**.
+4. **Linux PC:** download `SilkSync-x.y.z-linux-x64.tar.gz` instead, extract it and run `SilkSync`:
+
+   ```sh
+   mkdir -p ~/.local/share/SilkSync
+   tar -xzf SilkSync-x.y.z-linux-x64.tar.gz -C ~/.local/share/SilkSync --strip-components=1
+   ~/.local/share/SilkSync/SilkSync
+   ```
+
+   - Optional menu entry (it expects the folder above):
+     ```sh
+     cp ~/.local/share/SilkSync/silksync.desktop ~/.local/share/applications/
+     mkdir -p ~/.local/share/icons/hicolor/256x256/apps
+     cp ~/.local/share/SilkSync/silksync.png ~/.local/share/icons/hicolor/256x256/apps/
+     ```
+   - Optional: tick **Start on login**. It adds `~/.config/autostart/silksync.desktop`.
+   - If a firewall is on, open port **47810** (TCP and UDP) for the Switch:
+     ```sh
+     sudo ufw allow 47810/tcp && sudo ufw allow 47810/udp      # ufw (Ubuntu, Mint)
+     sudo firewall-cmd --permanent --add-port=47810/tcp --add-port=47810/udp && sudo firewall-cmd --reload   # firewalld (Fedora)
+     ```
 
 ## Use
 
@@ -72,6 +96,7 @@ A backup is made automatically before every sync, on whichever side is being rep
 
 - **Switch:** `sd:/switch/SilkSync/backups/`
 - **PC:** the `backups` folder next to `SilkSync.exe` (or `%LOCALAPPDATA%\SilkSync\backups` if that folder isn't writable)
+- **Linux PC:** the `backups` folder next to `SilkSync` (or `~/.local/share/SilkSync/backups` if that folder isn't writable)
 
 The newest 30 are kept on each side. To restore one:
 
@@ -79,11 +104,12 @@ The newest 30 are kept on each side. To restore one:
 - **On the PC:** click **Backups**, pick one, then **Put on this PC**.
 
 Restoring replaces the save slot and its restore points; achievements are never removed. The save being replaced is backed up first, so a restore can always be undone.
-**Delete all backups** asks first; on the PC they go to the Recycle Bin, on the Switch they're deleted for good.
+**Delete all backups** asks first; on the PC they go to the Recycle Bin (the Trash on Linux), on the Switch they're deleted for good.
 
 ## Achievements — please read
 
 Steam achievements are unlocked through **Steam Achievement Manager**'s library (`SAM.API.dll`), the same way the SAM tool does it.
+On Linux, SilkSync calls the same Steam functions through the game's own `libsteam_api.so` and ships no Steam library.
 It only ever unlocks achievements that your Switch save has already earned, and it never removes any.
 Changing achievements on your Steam account this way is **at your own risk**.
 
@@ -94,12 +120,15 @@ Changing achievements on your Steam account this way is **at your own risk**.
 - **"Close Silksong first"** — the save is only complete once the game is closed.
 - **Achievements skipped** — Steam must be running and signed in to the account that owns the game.
 - Something went wrong? Your previous save is in the backups (see above). The PC log is `silksync.log` next to `SilkSync.exe`.
+- **Linux: "PC not found"**: open port 47810 in the firewall (see Install).
+- **Linux: wrong save folder**: SilkSync picks the newest save among native Steam, Flatpak Steam and Proton.
+  To use another folder, start it with `SILKSYNC_PC_SAVE_DIR=/path/to/save/folder`.
 
 ## How it works
 
 - The Switch app (C, libnx) reads the Silksong save, keeps backups on the SD card, and talks to the PC over TCP/UDP port 47810.
   It finds the PC with a broadcast, falling back to the last address used and then a scan of the local network.
-- The PC app (C#, .NET Framework 4) converts between formats: Switch saves are plain JSON, Steam saves are the same JSON
+- The PC app (C#, .NET Framework 4 on Windows, .NET 10 with Avalonia on Linux) converts between formats: Switch saves are plain JSON, Steam saves are the same JSON
   encrypted with the game's fixed save key (the same one every Silksong save editor uses). Every converted file is converted
   back and compared with the original before anything is written.
 - Nothing leaves your local network. There are no accounts, servers, telemetry or API keys.
@@ -116,10 +145,18 @@ Requirements: Windows, and for the Switch app [devkitPro](https://devkitpro.org/
 The repository folder must not contain spaces (devkitPro's `make` can't handle them).
 All images and the Switch font sheets are generated from code by `art/make_art.cs`.
 
+The Linux PC app builds on Linux with the [.NET 10 SDK](https://dotnet.microsoft.com/download) and `libgdiplus` (for the art step):
+
+```sh
+./build.sh   # art, then release/SilkSync-x.y.z-linux-x64.tar.gz
+```
+
+`build.sh` finds `dotnet` on `PATH` or in `~/.dotnet`, or set `DOTNET=/path/to/dotnet`.
+
 | Folder | What |
 |---|---|
 | `switch/` | Switch homebrew app (`source/main.c`, `source/gfx.c`) |
-| `pc/` | PC companion app (`SilkSync.cs`) |
+| `pc/` | PC companion app (`SilkSync.cs`). `pc/linux/` has the Linux window, tray and Steam code |
 | `art/` | Logo/background/font-sheet generator and the area table |
 | `assets/fonts/` | Fonts (SIL Open Font License) |
 

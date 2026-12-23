@@ -8,6 +8,17 @@ INSTALL
   Switch: copy the "switch" folder inside "Switch SD card" to the root of your SD card.
   PC:     put the "PC" folder anywhere (e.g. Documents\SilkSync) and run SilkSync.exe.
           Allow it on your network when Windows asks (port 47810). It runs in the system tray.
+  Linux:  extract the tarball to ~/.local/share/SilkSync and run SilkSync:
+            mkdir -p ~/.local/share/SilkSync
+            tar -xzf SilkSync-*-linux-x64.tar.gz -C ~/.local/share/SilkSync --strip-components=1
+            ~/.local/share/SilkSync/SilkSync
+          Menu entry (optional): copy silksync.desktop to ~/.local/share/applications/
+            and silksync.png to ~/.local/share/icons/hicolor/256x256/apps/
+          Start on login (optional): tick "Start on login" in the window.
+          Firewall: open port 47810 TCP and UDP, for example
+            sudo ufw allow 47810/tcp && sudo ufw allow 47810/udp
+            sudo firewall-cmd --permanent --add-port=47810/tcp --add-port=47810/udp && sudo firewall-cmd --reload
+          Achievements need the native Linux version of the game. Saves also sync under Proton.
 
 USE
   Close Silksong on both sides first. Open SilkSync on the Switch (Homebrew Menu):
@@ -20,10 +31,12 @@ BACKUPS
   Made automatically before every sync:
     Switch: sd:/switch/SilkSync/backups/
     PC:     the "backups" folder next to SilkSync.exe
+    Linux:  the "backups" folder next to SilkSync (~/.local/share/SilkSync/backups)
   Restore from the Backups screen on the Switch (L) or the Backups button on the PC.
 
 ACHIEVEMENTS
   Unlocked on Steam with Steam Achievement Manager's library (SAM.API.dll, zlib license).
+  On Linux, through the game's own libsteam_api.so instead.
   Only achievements your Switch save already has are unlocked; none are removed. Use at your own risk.
 
 Built with AI assistance (Claude by Anthropic). MIT License - see LICENSE.txt.
